@@ -1,0 +1,87 @@
+# How agents use it
+
+The server is attached to every thread of the harness, but a thread should only use it when the person asks for
+physical work. This page explains how that is arranged and how a run goes.
+
+## Attached everywhere, used on request
+
+An MCP server's `instructions` land in the system prompt of every session that has it attached, coding sessions
+included. A strict briefing there ("your job is physical, do not write software") would turn every coding thread into a
+CAD thread. So the always-on text ([server/instructions.md](../server/instructions.md)) is one neutral paragraph: use
+this server only when the person asks for a part, a print, the printer or filament, and call `physical_briefing`
+before the first such step. The full briefing ([server/briefing.md](../server/briefing.md)) comes from that tool.
+Tool descriptions are loaded on demand, so the tools cost an unrelated thread little.
+
+## What the briefing says
+
+It is short on purpose: only what an agent needs.
+
+- **Role.** You are working in a harness at a project's repo and the person asked for physical work. Do not write
+  software or open PRs unless asked. Use the server's tools, never shell commands, and never talk to a printer
+  directly. Its checks are rules, not obstacles.
+- **The project comes first.** Read the project's own docs and follow its layout and naming before making anything,
+  stay in scope, and touch nothing unrelated. Only where the project says nothing, use the default layout.
+- **Default layout.** `cad/<part>/<part>.py` (build123d source, named dimensions at the top, millimetres, the final
+  shape assigned to `result`), the exported `.step` and `.stl`, and a `README.md` that is the part's log. G-code is not
+  committed; the log references a print by its request id.
+- **Leave traces.** The next agent has none of your context, so each part's log records requirements, every
+  measurement and where it came from, each decision with its reason, and each print. The traces go next to the part
+  and link into the project's normal docs instead of living in a separate system.
+- **Measure, don't guess.** Never work out sizes from a picture. If a real-world value is needed, ask in chat once and
+  all at once: what to measure, with what, and a photo with a ruler in it. Then wait.
+- **Design rules** are generic FDM starting values (walls of at least 1.2 mm, 0.2 to 0.3 mm clearance for sliding fits,
+  holes print small, overhangs of 45 degrees or less, pick the print orientation first), not tuned to one printer.
+- **Print requests.** What to put in one, and that `start_print` is called only when the person asks, with the harness's
+  approval standing for "bed clear, filament loaded".
+
+Anything the tools already enforce (approval, the G-code review, the request state machine) is not repeated in the
+prompt beyond "do not route around it".
+
+## A run
+
+1. The person gives requirements for a part.
+2. The agent calls `physical_briefing`, checks the project's conventions, and writes the build123d file.
+3. `cad_build` builds it. The viewer shows the model, and the result reports size, volume, mass and warnings.
+4. `slice_model` slices it with a material and a quality. The agent never touches raw slicer settings unless it passes
+   `overrides` deliberately.
+5. `file_print_request` files the request. The server runs its G-code review and the viewer shows the checks and the
+   layers. The agent tells the person the request id and what to look at, and stops.
+6. If the person asks for the print, the agent calls `start_print`; the harness prompts the person.
+7. When the print ends, the agent is called back.
+
+## Calling the agent back when a print ends
+
+An MCP server cannot push to a client that only POSTs to it (`/mcp` has no event stream, and a T3 Code agent session
+has no inbound channel), so the callback goes through the harness's own command line:
+
+1. `start_print` takes an optional `notify_thread_id`. The agent passes its own thread id (T3 Code sets
+   `$T3CODE_THREAD_ID` in the agent's shell, and the briefing tells it to). The tool refuses anything that is not a
+   plain id before the print starts.
+2. The server writes `request id → thread id` to `print-callbacks.json` in its data directory.
+3. It listens to its own event feed. When a watched request ends it runs `t3 thread send <thread> <message>` (config
+   `[notify] t3_cli`, default `~/.t3/bin/t3`). An idle thread starts a turn with the message; a busy thread gets it as
+   its next turn; nothing is interrupted.
+4. The message says it is automatic, names the print and its outcome (done: grams deducted; failed: the printer's
+   reason; stopped: why), and tells the agent to tell the person and update the part's log.
+
+Decisions:
+
+- **Through the harness CLI, not an MCP notification.** It is the only way into a running thread today, and it works
+  after the agent's turn has ended, which is the normal case: the agent ends its turn after starting the print rather
+  than polling.
+- **The agent passes its thread id; the server cannot find it.** T3 Code sends no thread header to MCP servers. If the
+  agent leaves it out, the result says `callback: not set` and no message comes.
+- **Retried, not fire-and-forget.** If the harness is closed when the print ends, undelivered messages stay in the file
+  and are retried every 30 s for a day. A print that ended while the server was down is found on the next start.
+- **No message when the agent itself cancels** with `cancel_print`: it knows already. A cancel by the person at the
+  printer or in the harness does send one.
+- Only prints started with `start_print` are watched.
+
+## The viewer
+
+`cad_build`, `slice_model` and `file_print_request` carry `_meta.ui.resourceUri = ui://physical/viewer`. The harness
+renders `server/apps/viewer.html` (three.js, loaded from a CDN) in a sandboxed frame under the tool call: summary, checks,
+an orbitable model, and a layer slider for G-code. The frame cannot reach the server, so it pages geometry through the
+app-only `preview_data` tool; tool results are compact (pages of about 175 KB, not the whole file).
+
+Where the host does not support MCP Apps the tools still return everything as text and structured content.

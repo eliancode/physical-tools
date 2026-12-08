@@ -1,0 +1,858 @@
+//! Deciding on print requests and starting or cancelling prints.
+//!
+//! - `withdraw_print_request`, `decline_print_request`, `reorder_queue` need `RequestPrint` (Plan grants it).
+//! - `start_print` and `cancel_print` need `StartPrint`. No mode grants it; the config's `extra` must list it, and
+//!   T3 Code asks the person to approve each call. Starting also takes the person's word that the bed is clear and
+//!   the filament is loaded, passed as two booleans that must both be true.
+
+use super::{ToolDeps, parse_input};
+use crate::{Tool, ToolContext, ToolError};
+use async_trait::async_trait;
+use physical_printing::{PrintError, PrintService};
+use physical_types::event::Actor;
+use physical_types::permissions::Capability;
+use physical_types::printing::{PrintRequest, PrintRequestState};
+use physical_types::{DeviceId, PrintRequestId};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+/// Map a print-service error to what the agent should read.
+pub(super) fn print_error(what: &str, e: PrintError) -> ToolError {
+    match e {
+        PrintError::Refused(why) => {
+            ToolError::Failed(format!("{what} was refused: {why}. Nothing was printed."))
+        }
+        PrintError::NotFound(what) => ToolError::InvalidInput(format!(
+            "There is no such thing: {what}. Check the id with `queue_status`."
+        )),
+        PrintError::Other(msg) => ToolError::Failed(format!("{what} failed: {msg}")),
+    }
+}
+
+async fn request_or_explain(
+    printing: &dyn PrintService,
+    id: &PrintRequestId,
+) -> Result<PrintRequest, ToolError> {
+    printing.get(id).await.map_err(|e| match e {
+        PrintError::NotFound(_) => ToolError::InvalidInput(format!(
+            "There is no print request `{id}`. Use the `request_id` that `file_print_request` returned, or \
+             `queue_status` to list them."
+        )),
+        other => print_error("Reading the request", other),
+    })
+}
+
+/// The new order that puts `id` first among the approved requests of its printer. Other requests keep their
+/// relative order. `None` when it is already first for its printer.
+pub(crate) fn front_for_printer(
+    queue: &[PrintRequest],
+    id: &PrintRequestId,
+    device: &DeviceId,
+) -> Result<Option<Vec<PrintRequestId>>, ToolError> {
+    let target = queue.iter().position(|r| &r.id == id).ok_or_else(|| {
+        ToolError::Failed(format!(
+            "`{id}` is approved but not in the queue. Check `queue_status` before starting it."
+        ))
+    })?;
+    let first_for_printer = queue
+        .iter()
+        .position(|r| &r.device_id == device)
+        .unwrap_or(target);
+    if first_for_printer == target {
+        return Ok(None);
+    }
+    let mut others: Vec<&PrintRequest> = queue.iter().filter(|r| &r.id != id).collect();
+    let insert_at = others
+        .iter()
+        .position(|r| &r.device_id == device)
+        .unwrap_or(others.len());
+    others.insert(insert_at, &queue[target]);
+    Ok(Some(others.iter().map(|r| r.id.clone()).collect()))
+}
+
+// ---- start and cancel ---------------------------------------------------------------------------------------
+
+pub struct StartPrint {
+    printing: Arc<dyn PrintService>,
+    callbacks: Option<Arc<dyn crate::PrintCallbacks>>,
+}
+
+impl StartPrint {
+    pub(super) fn new(deps: &ToolDeps) -> Self {
+        Self {
+            printing: deps.printing.clone(),
+            callbacks: deps.callbacks.clone(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct StartInput {
+    request_id: String,
+    bed_clear: bool,
+    filament_loaded: bool,
+    #[serde(default)]
+    level_bed: bool,
+    #[serde(default)]
+    notify_thread_id: Option<String>,
+}
+
+#[async_trait]
+impl Tool for StartPrint {
+    fn name(&self) -> &str {
+        "start_print"
+    }
+    fn description(&self) -> &str {
+        "Start a REAL print on a real printer. Only call it when the person has asked you to print this request \
+         (for example 'print it'). T3 Code asks the person to approve the call; their approval confirms that the \
+         print bed is clear and the right filament is loaded. Set `bed_clear` and `filament_loaded` to true only \
+         when the person has told you so; both must be true or nothing starts. `level_bed` makes the printer \
+         level its bed first (default false). If the request is still awaiting review it is approved first, then \
+         moved to the front of its printer's queue, then started. Returns the request's state and printer. The \
+         print runs on the printer. Pass `notify_thread_id` (your own thread id, `$T3CODE_THREAD_ID` in the shell) \
+         and the server sends that thread a message when the print ends, so you do not have to poll."
+    }
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "required": ["request_id", "bed_clear", "filament_loaded"],
+            "properties": {
+                "request_id": {"type": "string", "description": "The `request_id` from `file_print_request`."},
+                "bed_clear": {"type": "boolean", "description": "Must be true: the person confirmed the print bed is clear."},
+                "filament_loaded": {"type": "boolean", "description": "Must be true: the person confirmed the filament for this print is loaded."},
+                "level_bed": {"type": "boolean", "description": "Optional: level the bed before printing. Default false."},
+                "notify_thread_id": {"type": "string", "description": "Optional but recommended: the id of the thread you run in (`echo $T3CODE_THREAD_ID`). When the print ends (done, failed or stopped by the person) the server sends that thread a message."}
+            },
+            "additionalProperties": false
+        })
+    }
+    fn capability(&self) -> Capability {
+        Capability::StartPrint
+    }
+    fn annotations(&self) -> Option<Value> {
+        Some(json!({"destructiveHint": true, "readOnlyHint": false}))
+    }
+    async fn call(&self, _ctx: &ToolContext, input: Value) -> Result<Value, ToolError> {
+        let input: StartInput = parse_input(self.name(), input)?;
+        if !(input.bed_clear && input.filament_loaded) {
+            return Err(ToolError::InvalidInput(
+                "Starting a print needs the person to confirm both things: `bed_clear` and \
+                 `filament_loaded` must be true. Ask the person to confirm the print bed is clear and the right \
+                 filament is loaded, then call again. Nothing was started."
+                    .into(),
+            ));
+        }
+        let thread = match input.notify_thread_id.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(t) if crate::callback::valid_thread_id(t) => Some(t.to_string()),
+            Some(_) => {
+                return Err(ToolError::InvalidInput(
+                    "`notify_thread_id` is not a thread id. Pass your own thread id, which is `$T3CODE_THREAD_ID` \
+                     in the shell (a UUID), or leave it out. Nothing was started."
+                        .into(),
+                ));
+            }
+        };
+        let id = PrintRequestId::from(input.request_id.trim());
+        let req = request_or_explain(self.printing.as_ref(), &id).await?;
+
+        let mut approved_now = false;
+        match req.state {
+            PrintRequestState::AwaitingReview => {
+                self.printing
+                    .approve(&id)
+                    .await
+                    .map_err(|e| print_error("Approving the request", e))?;
+                approved_now = true;
+            }
+            PrintRequestState::Approved => {}
+            other => {
+                return Err(ToolError::InvalidInput(format!(
+                    "`{id}` is {} and cannot be started. Only a request awaiting review or approved can be \
+                     started. Check its state with `queue_status`.",
+                    serde_json::to_value(other)
+                        .ok()
+                        .and_then(|v| v.as_str().map(String::from))
+                        .unwrap_or_default()
+                )));
+            }
+        }
+
+        let queue = self
+            .printing
+            .queue()
+            .await
+            .map_err(|e| print_error("Reading the queue", e))?;
+        let reordered = front_for_printer(&queue.queue, &id, &req.device_id)?;
+        let did_reorder = reordered.is_some();
+        if let Some(order) = reordered {
+            self.printing
+                .reorder(order)
+                .await
+                .map_err(|e| print_error("Moving the request to the front of the queue", e))?;
+        }
+
+        let started = self
+            .printing
+            .start_next(
+                &req.device_id,
+                input.bed_clear,
+                input.filament_loaded,
+                input.level_bed,
+            )
+            .await
+            .map_err(|e| {
+                print_error(
+                    "Starting the print",
+                    match e {
+                        PrintError::Refused(why) => PrintError::Refused(format!(
+                            "{why}. The request is still approved and in the queue"
+                        )),
+                        other => other,
+                    },
+                )
+            })?;
+
+        // The print is running; a callback that cannot be set must not turn that into an error.
+        let callback = match (&thread, &self.callbacks) {
+            (Some(t), Some(cb)) => match cb.register(&started.id, t) {
+                Ok(()) => "set".to_string(),
+                Err(why) => format!("not set: {why}"),
+            },
+            (Some(_), None) => "not set: this server has no callbacks".to_string(),
+            (None, _) => "not set: no `notify_thread_id` was given".to_string(),
+        };
+        let message = if callback == "set" {
+            "The print was sent to its printer. It is not finished. When it ends (done, failed or stopped) the \
+             server sends your thread a message with the outcome; do not poll. Tell the person it is running, \
+             then record the outcome in the part's log when the message arrives."
+        } else {
+            "The print was sent to its printer. It is not finished, and no message will come back: check \
+             `queue_status` for its state, and record the outcome in the part's log when it is done."
+        };
+
+        Ok(json!({
+            "ok": true,
+            "request_id": started.id,
+            "state": started.state,
+            "device_id": started.device_id,
+            "approved_now": approved_now,
+            "moved_to_front": did_reorder,
+            "callback": callback,
+            "message": message,
+        }))
+    }
+}
+
+pub struct CancelPrint {
+    printing: Arc<dyn PrintService>,
+}
+
+impl CancelPrint {
+    pub(super) fn new(deps: &ToolDeps) -> Self {
+        Self {
+            printing: deps.printing.clone(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct RequestIdInput {
+    request_id: String,
+}
+
+/// `{spool_id}`, shared by the filament tools.
+#[derive(Deserialize)]
+pub(super) struct SpoolIdInput {
+    pub spool_id: String,
+}
+
+#[async_trait]
+impl Tool for CancelPrint {
+    fn name(&self) -> &str {
+        "cancel_print"
+    }
+    fn description(&self) -> &str {
+        "Stop a print: cancel a running print (or a queued one) at the printer. Use it only when the person asks \
+         you to stop or cancel it. T3 Code asks the person to approve the call. The request ends as cancelled and \
+         the printer is stopped; a print that has already finished cannot be cancelled. Returns the request's \
+         new state."
+    }
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "required": ["request_id"],
+            "properties": {
+                "request_id": {"type": "string", "description": "The `request_id` of the print to stop."}
+            },
+            "additionalProperties": false
+        })
+    }
+    fn capability(&self) -> Capability {
+        Capability::StartPrint
+    }
+    fn annotations(&self) -> Option<Value> {
+        Some(json!({"destructiveHint": true, "readOnlyHint": false}))
+    }
+    async fn call(&self, _ctx: &ToolContext, input: Value) -> Result<Value, ToolError> {
+        let input: RequestIdInput = parse_input(self.name(), input)?;
+        let id = PrintRequestId::from(input.request_id.trim());
+        let req = self
+            .printing
+            .cancel(&id, Actor::Agent)
+            .await
+            .map_err(|e| print_error("Cancelling the print", e))?;
+        Ok(json!({
+            "ok": true,
+            "request_id": req.id,
+            "state": req.state,
+            "message": "The print was cancelled. Tell the person, and record it in the part's log.",
+        }))
+    }
+}
+
+// ---- request decisions ---------------------------------------------------------------------------------------
+
+pub struct WithdrawPrintRequest {
+    printing: Arc<dyn PrintService>,
+}
+
+impl WithdrawPrintRequest {
+    pub(super) fn new(deps: &ToolDeps) -> Self {
+        Self {
+            printing: deps.printing.clone(),
+        }
+    }
+}
+
+#[async_trait]
+impl Tool for WithdrawPrintRequest {
+    fn name(&self) -> &str {
+        "withdraw_print_request"
+    }
+    fn description(&self) -> &str {
+        "Take back a print request you filed, while it is still awaiting review (for example you found a mistake \
+         in the G-code or the note). Refused once a person has answered it or it is printing; then tell the \
+         person instead. Use `file_print_request` again for the corrected print."
+    }
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "required": ["request_id"],
+            "properties": {
+                "request_id": {"type": "string", "description": "The `request_id` that `file_print_request` returned."}
+            },
+            "additionalProperties": false
+        })
+    }
+    fn capability(&self) -> Capability {
+        Capability::RequestPrint
+    }
+    fn annotations(&self) -> Option<Value> {
+        Some(json!({"destructiveHint": true, "readOnlyHint": false}))
+    }
+    async fn call(&self, _ctx: &ToolContext, input: Value) -> Result<Value, ToolError> {
+        let input: RequestIdInput = parse_input(self.name(), input)?;
+        let id = PrintRequestId::from(input.request_id.trim());
+        let req = request_or_explain(self.printing.as_ref(), &id).await?;
+        if req.state != PrintRequestState::AwaitingReview {
+            return Err(ToolError::InvalidInput(format!(
+                "`{id}` is no longer awaiting review, so it cannot be withdrawn here. Tell the person what you \
+                 wanted to change; they decide what happens to it."
+            )));
+        }
+        let req = self
+            .printing
+            .cancel(&id, Actor::Agent)
+            .await
+            .map_err(|e| print_error("Withdrawing the request", e))?;
+        Ok(json!({
+            "ok": true,
+            "request_id": req.id,
+            "state": req.state,
+            "message": "The request was withdrawn. File a corrected one with `file_print_request` if needed.",
+        }))
+    }
+}
+
+pub struct DeclinePrintRequest {
+    printing: Arc<dyn PrintService>,
+}
+
+impl DeclinePrintRequest {
+    pub(super) fn new(deps: &ToolDeps) -> Self {
+        Self {
+            printing: deps.printing.clone(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct DeclineInput {
+    request_id: String,
+    reason: String,
+}
+
+#[async_trait]
+impl Tool for DeclinePrintRequest {
+    fn name(&self) -> &str {
+        "decline_print_request"
+    }
+    fn description(&self) -> &str {
+        "Record that the person said NO to a print request. Only call it when the person has declined it in words \
+         (for example 'no, not that one'). Pass their reason in `reason`. Do not decline a request on your own \
+         judgement; tell the person what you think is wrong and let them decide."
+    }
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "required": ["request_id", "reason"],
+            "properties": {
+                "request_id": {"type": "string", "description": "The `request_id` the person declined."},
+                "reason": {"type": "string", "description": "The reason the person gave, in their words. 1 to 500 characters."}
+            },
+            "additionalProperties": false
+        })
+    }
+    fn capability(&self) -> Capability {
+        Capability::RequestPrint
+    }
+    async fn call(&self, _ctx: &ToolContext, input: Value) -> Result<Value, ToolError> {
+        let input: DeclineInput = parse_input(self.name(), input)?;
+        let reason = input.reason.trim().to_string();
+        if reason.is_empty() || reason.chars().count() > 500 {
+            return Err(ToolError::InvalidInput(
+                "`reason` must say why the person declined it (1 to 500 characters).".into(),
+            ));
+        }
+        let id = PrintRequestId::from(input.request_id.trim());
+        let req = self
+            .printing
+            .decline(&id, Some(reason))
+            .await
+            .map_err(|e| print_error("Recording the decline", e))?;
+        Ok(json!({
+            "ok": true,
+            "request_id": req.id,
+            "state": req.state,
+            "reason": req.reason,
+            "message": "Recorded as declined. Do not file the same print again unchanged.",
+        }))
+    }
+}
+
+pub struct ReorderQueue {
+    printing: Arc<dyn PrintService>,
+}
+
+impl ReorderQueue {
+    pub(super) fn new(deps: &ToolDeps) -> Self {
+        Self {
+            printing: deps.printing.clone(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct OrderInput {
+    order: Vec<String>,
+}
+
+#[async_trait]
+impl Tool for ReorderQueue {
+    fn name(&self) -> &str {
+        "reorder_queue"
+    }
+    fn description(&self) -> &str {
+        "Change the print order of the approved queue. Give `order`: the request ids in the order they should print, \
+         first to print first, using the ids `queue_status` shows. Only do this when the person asks for a \
+         different order. Returns the queue after the change."
+    }
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "required": ["order"],
+            "properties": {
+                "order": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {"type": "string"},
+                    "description": "Request ids in print order, first to print first. No repeats."
+                }
+            },
+            "additionalProperties": false
+        })
+    }
+    fn capability(&self) -> Capability {
+        Capability::RequestPrint
+    }
+    async fn call(&self, _ctx: &ToolContext, input: Value) -> Result<Value, ToolError> {
+        let input: OrderInput = parse_input(self.name(), input)?;
+        let ids: Vec<PrintRequestId> = input
+            .order
+            .iter()
+            .map(|s| PrintRequestId::from(s.trim()))
+            .collect();
+        let mut seen = std::collections::BTreeSet::new();
+        if let Some(dup) = ids.iter().find(|id| !seen.insert(id.to_string())) {
+            return Err(ToolError::InvalidInput(format!(
+                "`{dup}` is listed twice in `order`. List each request once."
+            )));
+        }
+        self.printing
+            .reorder(ids)
+            .await
+            .map_err(|e| print_error("Reordering the queue", e))?;
+        let queue = self
+            .printing
+            .queue()
+            .await
+            .map_err(|e| print_error("Reading the queue", e))?;
+        Ok(json!({
+            "ok": true,
+            "queue": queue.queue.iter().map(|r| json!({"request_id": r.id, "device_id": r.device_id, "title": r.title})).collect::<Vec<_>>(),
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::*;
+    use physical_types::permissions::{AutoPermissions, PermissionMode};
+
+    /// A context in `mode` that also grants `start_print`, as the person's config would for a harness that asks.
+    fn with_start(f: &Fixture, mode: PermissionMode) -> ToolContext {
+        let mut ctx = f.ctx(mode);
+        ctx.permissions = AutoPermissions {
+            mode,
+            extra: [Capability::StartPrint].into(),
+        };
+        ctx
+    }
+
+    fn start_input(id: &PrintRequestId) -> Value {
+        json!({"request_id": id.to_string(), "bed_clear": true, "filament_loaded": true})
+    }
+
+    #[derive(Default)]
+    struct Recorder(std::sync::Mutex<Vec<(String, String)>>);
+    impl crate::PrintCallbacks for Recorder {
+        fn register(&self, request_id: &PrintRequestId, thread_id: &str) -> Result<(), String> {
+            self.0
+                .lock()
+                .unwrap()
+                .push((request_id.to_string(), thread_id.to_string()));
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn start_registers_the_callback_for_the_given_thread() {
+        let f = Fixture::new();
+        let id = f.put_request("dev_one", PrintRequestState::Approved);
+        let rec = Arc::new(Recorder::default());
+        let mut deps = f.deps();
+        deps.callbacks = Some(rec.clone());
+        let mut input = start_input(&id);
+        input["notify_thread_id"] = json!("c643b838-ced7-4bbf-b6b3-5b9cf4377ec6");
+        let out = StartPrint::new(&deps)
+            .call(&with_start(&f, PermissionMode::Plan), input)
+            .await
+            .unwrap();
+        assert_eq!(out["callback"], "set");
+        assert_eq!(
+            *rec.0.lock().unwrap(),
+            vec![(
+                id.to_string(),
+                "c643b838-ced7-4bbf-b6b3-5b9cf4377ec6".to_string()
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn start_without_a_thread_says_no_message_will_come() {
+        let f = Fixture::new();
+        let id = f.put_request("dev_one", PrintRequestState::Approved);
+        let mut deps = f.deps();
+        deps.callbacks = Some(Arc::new(Recorder::default()));
+        let out = StartPrint::new(&deps)
+            .call(&with_start(&f, PermissionMode::Plan), start_input(&id))
+            .await
+            .unwrap();
+        assert!(out["callback"].as_str().unwrap().starts_with("not set"));
+        assert!(out["message"].as_str().unwrap().contains("no message"));
+    }
+
+    #[tokio::test]
+    async fn a_bad_thread_id_stops_the_print_before_it_starts() {
+        let f = Fixture::new();
+        let id = f.put_request("dev_one", PrintRequestState::Approved);
+        let mut input = start_input(&id);
+        input["notify_thread_id"] = json!("--help");
+        let err = StartPrint::new(&f.deps())
+            .call(&with_start(&f, PermissionMode::Plan), input)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ToolError::InvalidInput(_)), "{err:?}");
+        assert!(f.printing.called().is_empty());
+    }
+
+    #[tokio::test]
+    async fn start_refuses_unless_both_things_are_confirmed() {
+        let f = Fixture::new();
+        let id = f.put_request("dev_one", PrintRequestState::Approved);
+        let ctx = with_start(&f, PermissionMode::Plan);
+        for bad in [
+            json!({"request_id": id.to_string(), "bed_clear": false, "filament_loaded": true}),
+            json!({"request_id": id.to_string(), "bed_clear": true, "filament_loaded": false}),
+        ] {
+            let err = StartPrint::new(&f.deps())
+                .call(&ctx, bad)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(&err, ToolError::InvalidInput(m) if m.contains("bed_clear") && m.contains("filament_loaded")),
+                "{err:?}"
+            );
+        }
+        assert!(
+            f.printing.called().is_empty(),
+            "nothing reached the print service"
+        );
+    }
+
+    #[tokio::test]
+    async fn start_is_refused_without_the_capability_in_every_mode() {
+        for mode in [
+            PermissionMode::Ask,
+            PermissionMode::Design,
+            PermissionMode::Plan,
+        ] {
+            let f = Fixture::new();
+            let id = f.put_request("dev_one", PrintRequestState::Approved);
+            let err = f
+                .registry()
+                .invoke(&f.ctx(mode), "start_print", start_input(&id))
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(&err, ToolError::Denied(m) if m.contains("`start_print`")),
+                "{mode:?}: {err:?}"
+            );
+            assert!(f.printing.called().is_empty(), "{mode:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn start_approves_moves_to_the_front_of_its_printer_and_starts() {
+        let f = Fixture::new();
+        let other_printer = f.put_request("dev_two", PrintRequestState::Approved);
+        let approved_first = f.put_request("dev_one", PrintRequestState::Approved);
+        let awaiting = f.put_request("dev_one", PrintRequestState::AwaitingReview);
+        f.printing.calls.lock().unwrap().clear();
+
+        let out = StartPrint::new(&f.deps())
+            .call(
+                &with_start(&f, PermissionMode::Plan),
+                start_input(&awaiting),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(out["state"], "running");
+        assert_eq!(out["device_id"], "dev_one");
+        assert_eq!(out["approved_now"], true);
+        assert_eq!(out["moved_to_front"], true);
+        assert_eq!(
+            f.printing.called(),
+            vec![
+                "approve".to_string(),
+                "reorder".to_string(),
+                "start_next:dev_one:bed=true:filament=true:level=false".to_string(),
+            ]
+        );
+        // The other printer's request keeps its place; the awaiting one goes ahead of the approved one on dev_one.
+        assert_eq!(
+            *f.printing.order.lock().unwrap(),
+            vec![other_printer, awaiting.clone(), approved_first]
+        );
+        assert_eq!(
+            f.printing.state_of(&awaiting),
+            Some(PrintRequestState::Running)
+        );
+    }
+
+    #[tokio::test]
+    async fn start_of_an_approved_request_at_the_front_does_not_reorder() {
+        let f = Fixture::new();
+        let front = f.put_request("dev_one", PrintRequestState::Approved);
+        let _behind = f.put_request("dev_one", PrintRequestState::Approved);
+        f.printing.calls.lock().unwrap().clear();
+        let out = StartPrint::new(&f.deps())
+            .call(&with_start(&f, PermissionMode::Plan), start_input(&front))
+            .await
+            .unwrap();
+        assert_eq!(out["approved_now"], false);
+        assert_eq!(out["moved_to_front"], false);
+        assert!(!f.printing.called().contains(&"reorder".to_string()));
+    }
+
+    #[tokio::test]
+    async fn start_refuses_requests_that_are_not_awaiting_or_approved() {
+        let f = Fixture::new();
+        let declined = f.put_request("dev_one", PrintRequestState::Declined);
+        let err = StartPrint::new(&f.deps())
+            .call(
+                &with_start(&f, PermissionMode::Plan),
+                start_input(&declined),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, ToolError::InvalidInput(m) if m.contains("declined") && m.contains("cannot be started")),
+            "{err:?}"
+        );
+        assert!(f.printing.called().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_refused_start_says_the_request_is_still_queued() {
+        let f = Fixture::new();
+        let id = f.put_request("dev_one", PrintRequestState::Approved);
+        *f.printing.refuse_with.lock().unwrap() = Some("printer is busy".into());
+        let err = StartPrint::new(&f.deps())
+            .call(&with_start(&f, PermissionMode::Plan), start_input(&id))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, ToolError::Failed(m) if m.contains("printer is busy") && m.contains("still approved")),
+            "{err:?}"
+        );
+        assert_eq!(f.printing.state_of(&id), Some(PrintRequestState::Approved));
+    }
+
+    #[tokio::test]
+    async fn cancel_print_stops_a_print_and_needs_start_print() {
+        let f = Fixture::new();
+        let id = f.put_request("dev_one", PrintRequestState::Running);
+        let denied = f
+            .registry()
+            .invoke(
+                &f.ctx(PermissionMode::Plan),
+                "cancel_print",
+                json!({"request_id": id.to_string()}),
+            )
+            .await;
+        assert!(matches!(denied, Err(ToolError::Denied(_))));
+        assert!(f.printing.called().is_empty());
+
+        let out = f
+            .registry()
+            .invoke(
+                &with_start(&f, PermissionMode::Plan),
+                "cancel_print",
+                json!({"request_id": id.to_string()}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(out["state"], "cancelled");
+        assert_eq!(f.printing.called(), vec!["cancel:Agent".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn withdraw_takes_back_only_a_request_awaiting_review() {
+        let f = Fixture::new();
+        let (awaiting, _) = f.seed();
+        let approved = f.put_request("dev_one", PrintRequestState::Approved);
+        let tool = WithdrawPrintRequest::new(&f.deps());
+        let ctx = f.ctx(PermissionMode::Plan);
+
+        let out = tool
+            .call(&ctx, json!({"request_id": awaiting.to_string()}))
+            .await
+            .unwrap();
+        assert_eq!(out["state"], "cancelled");
+        assert_eq!(f.printing.called(), vec!["cancel:Agent".to_string()]);
+
+        let err = tool
+            .call(&ctx, json!({"request_id": approved.to_string()}))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, ToolError::InvalidInput(m) if m.contains("no longer awaiting review")),
+            "{err:?}"
+        );
+        assert_eq!(
+            f.printing.called().len(),
+            1,
+            "the approved request was not touched"
+        );
+    }
+
+    #[tokio::test]
+    async fn decline_records_the_reason_and_needs_one() {
+        let f = Fixture::new();
+        let (id, _) = f.seed();
+        let tool = DeclinePrintRequest::new(&f.deps());
+        let ctx = f.ctx(PermissionMode::Plan);
+        let err = tool
+            .call(&ctx, json!({"request_id": id.to_string(), "reason": "  "}))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ToolError::InvalidInput(_)));
+        assert!(f.printing.called().is_empty());
+
+        let out = tool
+            .call(
+                &ctx,
+                json!({"request_id": id.to_string(), "reason": "wrong colour"}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(out["state"], "declined");
+        assert_eq!(out["reason"], "wrong colour");
+        assert_eq!(f.printing.called(), vec!["decline".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn reorder_queue_puts_the_list_in_order_and_refuses_repeats() {
+        let f = Fixture::new();
+        let a = f.put_request("dev_one", PrintRequestState::Approved);
+        let b = f.put_request("dev_one", PrintRequestState::Approved);
+        let tool = ReorderQueue::new(&f.deps());
+        let ctx = f.ctx(PermissionMode::Plan);
+
+        let err = tool
+            .call(&ctx, json!({"order": [a.to_string(), a.to_string()]}))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ToolError::InvalidInput(m) if m.contains("twice")));
+        assert!(f.printing.called().is_empty());
+
+        let out = tool
+            .call(&ctx, json!({"order": [b.to_string(), a.to_string()]}))
+            .await
+            .unwrap();
+        assert_eq!(out["queue"][0]["request_id"], json!(b));
+        assert_eq!(f.printing.called(), vec!["reorder".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn front_for_printer_keeps_the_other_printers_in_place() {
+        let f = Fixture::new();
+        let c = f.put_request("dev_two", PrintRequestState::Approved);
+        let b = f.put_request("dev_one", PrintRequestState::Approved);
+        let a = f.put_request("dev_one", PrintRequestState::Approved);
+        let queue = f.printing.queue().await.unwrap().queue;
+        assert_eq!(
+            front_for_printer(&queue, &a, &DeviceId::from("dev_one")).unwrap(),
+            Some(vec![c.clone(), a.clone(), b.clone()])
+        );
+        assert_eq!(
+            front_for_printer(&queue, &c, &DeviceId::from("dev_two")).unwrap(),
+            None
+        );
+    }
+}

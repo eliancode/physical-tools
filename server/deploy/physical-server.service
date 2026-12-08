@@ -1,0 +1,44 @@
+# systemd USER unit for the physical-tools server. Installed by deploy/install.sh into ~/.config/systemd/user/.
+# Manage with: systemctl --user {status,restart,stop} physical-server   and   journalctl --user -u physical-server -f
+
+[Unit]
+Description=physical-tools server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/physical-server run
+Restart=on-failure
+RestartSec=5
+# Structured logs for the journal (one JSON object per line).
+Environment=PHYSICAL_LOG_JSON=1
+
+# Hardening. The server runs as the user, but its file access is narrowed to what it needs:
+#  - it reads the home directory (config, the CAD worker, the Orca AppImage) but writes only where listed below;
+#  - it writes .step/.stl/.gcode files into the agents' project folders (roots = ["~/Repos"] by default), so
+#    ~/Repos is writable. A "-" prefix means the path may be absent (no failure at start-up).
+#  - the data directory holds the event log, blobs and slicer work directories.
+#  - OrcaSlicer keeps its settings under ~/.config/OrcaSlicer; allowed if it exists.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.local/share/physical-tools
+ReadWritePaths=-%h/Repos
+ReadWritePaths=-%h/.config/OrcaSlicer
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+# The API listens on loopback (and the tailnet when tailscale = true); no other network families are needed.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=default.target

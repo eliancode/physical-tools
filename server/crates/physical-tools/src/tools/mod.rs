@@ -1,0 +1,387 @@
+//! The concrete tools the agent gets, and the standard registry that holds them.
+//!
+//! Reading and designing are open to the agent in the modes that grant them. Acting on a print is not: filing a
+//! request (`file_print_request`) needs `RequestPrint`; approving, reordering, withdrawing or declining requests
+//! share that capability. Starting or cancelling a real print needs `StartPrint`, which no mode grants. The server
+//! config has to list it in `extra`, and T3 Code asks the person to approve each such call.
+
+mod briefing;
+mod cad;
+mod devices;
+mod filament;
+mod manage;
+mod preview;
+mod print;
+mod slice;
+
+use crate::{ToolError, ToolRegistry};
+use physical_device::DeviceLookup;
+use physical_printing::PrintService;
+use physical_store::BlobStore;
+use physical_types::BlobRef;
+use physical_workers::Slicer;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+pub use cad::CadConfig;
+pub use preview::viewer_resource;
+
+/// What the tools need from the rest of the server.
+#[derive(Clone)]
+pub struct ToolDeps {
+    pub blobs: Arc<dyn BlobStore>,
+    pub printing: Arc<dyn PrintService>,
+    pub slicer: Arc<dyn Slicer>,
+    pub devices: Arc<dyn DeviceLookup>,
+    /// Where the CAD worker is (python and script).
+    pub cad: CadConfig,
+    /// Where `start_print` asks for a message back when the print ends. `None`: the callback is not offered.
+    pub callbacks: Option<Arc<dyn crate::PrintCallbacks>>,
+}
+
+/// The MCP App that shows a model or G-code under a tool call (`apps/viewer.html`).
+pub(crate) const VIEWER_URI: &str = "ui://physical/viewer";
+
+/// The `viewer` field of a result: which blob the viewer shows, and how to fetch its data. `kind` is `model` or
+/// `gcode`; `sha256` is the blob's hash.
+pub(crate) fn viewer(kind: &str, sha256: &str) -> Value {
+    json!({
+        "kind": kind,
+        "data_tool": "preview_data",
+        "args": {"kind": kind, "sha256": sha256},
+    })
+}
+
+/// The `_meta` that tells T3 Code to show the viewer under this tool's call.
+pub(crate) fn viewer_meta() -> Value {
+    json!({"ui": {"resourceUri": VIEWER_URI}})
+}
+
+/// The tool set: the device and slicer reads, `cad_build`, `slice_model`, the print requests and decisions, and the
+/// filament tools. See the module docs for which capability each one needs.
+pub fn standard_registry(deps: ToolDeps) -> ToolRegistry {
+    let mut r = ToolRegistry::new();
+    let tools: Vec<Arc<dyn crate::Tool>> = vec![
+        Arc::new(briefing::PhysicalBriefing),
+        Arc::new(devices::ListDevices::new(&deps)),
+        Arc::new(devices::PrinterStatus::new(&deps)),
+        Arc::new(devices::PrinterSnapshot::new(&deps)),
+        Arc::new(print::QueueStatus::new(&deps)),
+        Arc::new(devices::ListFilament::new(&deps)),
+        Arc::new(slice::ListPresets::new(&deps)),
+        Arc::new(cad::CadBuild::new(&deps)),
+        Arc::new(slice::SliceModel::new(&deps)),
+        Arc::new(print::FilePrintRequest::new(&deps)),
+        Arc::new(manage::StartPrint::new(&deps)),
+        Arc::new(manage::CancelPrint::new(&deps)),
+        Arc::new(manage::WithdrawPrintRequest::new(&deps)),
+        Arc::new(manage::DeclinePrintRequest::new(&deps)),
+        Arc::new(manage::ReorderQueue::new(&deps)),
+        Arc::new(filament::AddSpoolTool::new(&deps)),
+        Arc::new(filament::LoadSpool::new(&deps)),
+        Arc::new(filament::RemoveSpool::new(&deps)),
+        Arc::new(preview::PreviewData::new(&deps)),
+    ];
+    for t in tools {
+        r.register(t).expect("the standard tool names are unique");
+    }
+    r
+}
+
+pub(crate) fn parse_input<T: DeserializeOwned>(tool: &str, input: Value) -> Result<T, ToolError> {
+    serde_json::from_value(input).map_err(|e| {
+        ToolError::InvalidInput(format!(
+            "The input to `{tool}` could not be read: {e}. Check the field names and types against the \
+             tool's input schema."
+        ))
+    })
+}
+
+/// Settings and overrides arrive as a JSON object; models often send numbers and booleans. Accept scalars and
+/// turn them into the strings the slicer and the print summary use.
+pub(crate) fn stringify_map(
+    what: &str,
+    map: BTreeMap<String, Value>,
+) -> Result<BTreeMap<String, String>, ToolError> {
+    map.into_iter()
+        .map(|(k, v)| match v {
+            Value::String(s) => Ok((k, s)),
+            Value::Number(n) => Ok((k, n.to_string())),
+            Value::Bool(b) => Ok((k, b.to_string())),
+            _ => Err(ToolError::InvalidInput(format!(
+                "`{what}.{k}` must be a string, number or true/false."
+            ))),
+        })
+        .collect()
+}
+
+pub(crate) fn blob_view(b: &BlobRef) -> Value {
+    json!({"sha256": b.sha256, "size_bytes": b.size, "name": b.name})
+}
+
+pub(crate) fn is_sha256(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+pub(crate) fn failed<E: std::fmt::Display>(what: &str, e: E) -> ToolError {
+    ToolError::Failed(format!("{what}: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::ToolError;
+    use crate::testkit::*;
+    use physical_types::permissions::{Capability, PermissionMode};
+
+    /// Every standard tool and the capability it must need, in name order. A new tool must be added here on purpose.
+    const EXPECTED: [(&str, Capability); 19] = [
+        ("add_spool", Capability::ManageFilament),
+        ("cad_build", Capability::RunCad),
+        ("cancel_print", Capability::StartPrint),
+        ("decline_print_request", Capability::RequestPrint),
+        ("file_print_request", Capability::RequestPrint),
+        ("list_devices", Capability::ReadDevices),
+        ("list_filament", Capability::ReadDevices),
+        ("list_presets", Capability::ReadDevices),
+        ("load_spool", Capability::ManageFilament),
+        ("physical_briefing", Capability::ReadWorkspace),
+        ("preview_data", Capability::ReadWorkspace),
+        ("printer_snapshot", Capability::Camera),
+        ("printer_status", Capability::ReadDevices),
+        ("queue_status", Capability::ReadDevices),
+        ("remove_spool", Capability::ManageFilament),
+        ("reorder_queue", Capability::RequestPrint),
+        ("slice_model", Capability::Slice),
+        ("start_print", Capability::StartPrint),
+        ("withdraw_print_request", Capability::RequestPrint),
+    ];
+
+    #[test]
+    fn the_tool_set_is_exactly_the_expected_one() {
+        let r = Fixture::new().registry();
+        let got: Vec<(String, Capability)> = r
+            .tools()
+            .map(|t| (t.name().to_string(), t.capability()))
+            .collect();
+        let want: Vec<(String, Capability)> =
+            EXPECTED.iter().map(|(n, c)| (n.to_string(), *c)).collect();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn only_the_start_and_cancel_tools_need_start_print() {
+        let r = Fixture::new().registry();
+        let names = |cap: Capability| -> Vec<String> {
+            r.tools()
+                .filter(|t| t.capability() == cap)
+                .map(|t| t.name().to_string())
+                .collect()
+        };
+        assert_eq!(
+            names(Capability::StartPrint),
+            ["cancel_print", "start_print"]
+        );
+        assert_eq!(
+            names(Capability::RequestPrint),
+            [
+                "decline_print_request",
+                "file_print_request",
+                "reorder_queue",
+                "withdraw_print_request"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_read_only_tools_say_so() {
+        let r = Fixture::new().registry();
+        for name in [
+            "list_devices",
+            "printer_status",
+            "queue_status",
+            "list_filament",
+            "list_presets",
+        ] {
+            let t = r.get(name).unwrap();
+            assert_eq!(
+                t.annotations(),
+                Some(serde_json::json!({"readOnlyHint": true})),
+                "{name}"
+            );
+        }
+        assert!(r.get("slice_model").unwrap().annotations().is_none());
+        for name in ["start_print", "cancel_print"] {
+            assert_eq!(
+                r.get(name).unwrap().annotations(),
+                Some(serde_json::json!({"destructiveHint": true, "readOnlyHint": false})),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_viewer_tools_point_at_the_viewer() {
+        let r = Fixture::new().registry();
+        for name in ["cad_build", "slice_model", "file_print_request"] {
+            assert_eq!(
+                r.get(name).unwrap().meta(),
+                Some(serde_json::json!({"ui": {"resourceUri": "ui://physical/viewer"}})),
+                "{name}"
+            );
+        }
+        assert!(r.get("queue_status").unwrap().meta().is_none());
+    }
+
+    #[tokio::test]
+    async fn tools_list_shows_the_viewer_meta_for_the_viewer_tools() {
+        let r = Fixture::new().registry();
+        let listed = r.describe();
+        let meta_of = |name: &str| {
+            listed
+                .iter()
+                .find(|t| t["name"] == name)
+                .and_then(|t| t.get("_meta"))
+                .cloned()
+        };
+        for name in ["cad_build", "slice_model", "file_print_request"] {
+            assert_eq!(
+                meta_of(name).unwrap()["ui"]["resourceUri"],
+                "ui://physical/viewer",
+                "{name}"
+            );
+        }
+        assert!(meta_of("list_devices").is_none());
+    }
+
+    /// Reading, designing, slicing, filing and filament work never approves, cancels, reorders or starts anything
+    /// at the print service.
+    #[tokio::test]
+    async fn agent_tools_that_do_not_decide_never_touch_a_print() {
+        let f = Fixture::new();
+        let r = f.registry();
+        let ctx = f.ctx(PermissionMode::Plan);
+        for name in [
+            "list_devices",
+            "printer_status",
+            "queue_status",
+            "list_filament",
+            "list_presets",
+            "slice_model",
+            "file_print_request",
+            "cad_build",
+            "add_spool",
+        ] {
+            r.invoke(&ctx, name, sample_input(&f, name))
+                .await
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+        }
+        let calls = f.printing.called();
+        for call in &calls {
+            assert!(
+                !(call.starts_with("approve")
+                    || call.starts_with("start_next")
+                    || call.starts_with("cancel")
+                    || call.starts_with("reorder")
+                    || call.starts_with("decline")),
+                "a read or design tool made the person's call `{call}`"
+            );
+        }
+        assert_eq!(calls, vec!["add_spool".to_string()]);
+    }
+
+    fn side_effects(f: &Fixture) -> (usize, usize, usize) {
+        (
+            f.slicer.seen.lock().unwrap().len(),
+            f.printing.filed.lock().unwrap().len(),
+            f.printing.called().len(),
+        )
+    }
+
+    /// Every tool in every mode: granted tools run; the others are refused with a message that names the mode and
+    /// the capability, and have no effect. `start_print` and `cancel_print` are granted by no mode.
+    #[tokio::test]
+    async fn permission_matrix_for_every_tool_and_mode() {
+        for mode in [
+            PermissionMode::Ask,
+            PermissionMode::Design,
+            PermissionMode::Plan,
+        ] {
+            for (name, cap) in EXPECTED {
+                let f = Fixture::new();
+                f.seed();
+                let r = f.registry();
+                let before = side_effects(&f);
+                let result = r.invoke(&f.ctx(mode), name, sample_input(&f, name)).await;
+                let granted = mode.capabilities().contains(&cap);
+                // The expectations behind the matrix, spelled out.
+                let expected = match (mode, cap) {
+                    (_, Capability::ReadDevices | Capability::ReadWorkspace) => true,
+                    (_, Capability::Camera) => false,
+                    (PermissionMode::Ask, _) => false,
+                    (PermissionMode::Design, Capability::RequestPrint | Capability::StartPrint) => {
+                        false
+                    }
+                    (PermissionMode::Design, _) => true,
+                    (PermissionMode::Plan, Capability::StartPrint) => false,
+                    (PermissionMode::Plan, _) => true,
+                };
+                assert_eq!(granted, expected, "{mode:?} {name}");
+                if granted {
+                    assert!(result.is_ok(), "{mode:?} {name}: {result:?}");
+                } else {
+                    let mode_name = serde_json::to_value(mode).unwrap();
+                    assert!(
+                        matches!(&result, Err(ToolError::Denied(m))
+                            if m.contains(&format!("`{}`", serde_json::to_value(cap).unwrap().as_str().unwrap()))
+                                && m.contains(mode_name.as_str().unwrap())),
+                        "{mode:?} {name}: {result:?}"
+                    );
+                    assert_eq!(side_effects(&f), before, "{mode:?} {name} must not run");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_camera_is_granted_only_by_the_config_extra() {
+        let f = Fixture::new();
+        f.seed();
+        let r = f.registry();
+        let input = sample_input(&f, "printer_snapshot");
+        let denied = r
+            .invoke(
+                &f.ctx(PermissionMode::Plan),
+                "printer_snapshot",
+                input.clone(),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&denied, ToolError::Denied(m) if m.contains("`camera`") && m.contains("plan")),
+            "{denied:?}"
+        );
+        let mut ctx = f.ctx(PermissionMode::Ask);
+        ctx.permissions.extra.insert(Capability::Camera);
+        let out = r.invoke(&ctx, "printer_snapshot", input).await.unwrap();
+        assert_eq!(out["image"]["mime_type"], "image/jpeg");
+        assert_eq!(out["size_bytes"], 4);
+        assert_eq!(out["device_id"], "dev_one");
+    }
+
+    #[tokio::test]
+    async fn start_print_is_granted_only_by_the_config_extra() {
+        let f = Fixture::new();
+        f.seed();
+        let r = f.registry();
+        let mut ctx = f.ctx(PermissionMode::Plan);
+        ctx.permissions.extra.insert(Capability::StartPrint);
+        let input = sample_input(&f, "start_print");
+        r.invoke(&ctx, "start_print", input).await.unwrap();
+        assert_eq!(
+            f.printing.called().last().map(String::as_str),
+            Some("start_next:dev_one:bed=true:filament=true:level=false")
+        );
+    }
+}

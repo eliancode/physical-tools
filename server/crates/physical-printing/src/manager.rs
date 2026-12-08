@@ -1,0 +1,861 @@
+//! `PrintManager`: the projection plus the rules. See the crate docs.
+
+use crate::analyzer::GcodeAnalyzer;
+use crate::state::State;
+use crate::{NewPrintRequest, PrintError, PrintService, Result};
+use async_trait::async_trait;
+use bytes::Bytes;
+use physical_device::{DeviceError, DeviceLookup, StartOptions};
+use physical_store::{BlobStore, EventStore, StoreError};
+use physical_types::api::v1::{AddSpool, DeviceAvailability, QueueView};
+use physical_types::event::{Actor, Event};
+use physical_types::filament::Spool;
+use physical_types::printing::{PrintRequest, PrintRequestState, PrintSummary};
+use physical_types::*;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+/// How long a request may wait for a person before `expire_stale` expires it (the server's timer uses this).
+pub const DEFAULT_REVIEW_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Timings and thresholds. The defaults are for real printers; tests shrink them.
+#[derive(Clone, Debug)]
+pub struct PrintConfig {
+    /// A printer that is offline during a print for less than this is a blip. Past it the printer is
+    /// flagged in [`DeviceAvailability::attention`]. Either way the request stays `Running`: being unreachable
+    /// is not a failed print, the printer may well be printing on its own.
+    pub offline_grace: Duration,
+    /// Right after a job starts the printer may still report its old `Idle` or `Finished` for a moment.
+    /// Such a report is ignored until the printer has been seen working on the job, or this long has passed.
+    pub start_grace: Duration,
+    /// When a printer goes `Idle` during a run without ever reporting `Finished`, the job counts as done only
+    /// if the last progress seen was at least this (0.0..=1.0).
+    pub done_progress: f32,
+    /// How often a watcher asks the printer for its status, besides listening to its live updates.
+    pub poll_interval: Duration,
+    /// How often the supervisor looks for printers that appeared (or went away).
+    pub rescan_interval: Duration,
+    /// Age after which an unanswered request expires.
+    pub review_max_age: Duration,
+    /// How often the supervisor expires stale requests.
+    pub expire_interval: Duration,
+}
+
+impl Default for PrintConfig {
+    fn default() -> Self {
+        Self {
+            offline_grace: Duration::from_secs(120),
+            start_grace: Duration::from_secs(90),
+            done_progress: 0.98,
+            poll_interval: Duration::from_secs(10),
+            rescan_interval: Duration::from_secs(15),
+            review_max_age: DEFAULT_REVIEW_MAX_AGE,
+            expire_interval: Duration::from_secs(60),
+        }
+    }
+}
+
+/// What the watcher knows about a printer right now. In memory only: it is derived from live status, and a
+/// restart starts it fresh.
+#[derive(Default)]
+pub(crate) struct DeviceRuntime {
+    pub offline_since: Option<Ts>,
+    pub offline_warned: bool,
+    pub last_progress: Option<f32>,
+    /// Seen preparing/printing/paused/busy since the current job started.
+    pub saw_active: bool,
+}
+
+pub struct PrintManager {
+    pub(crate) store: Arc<dyn EventStore>,
+    pub(crate) blobs: Arc<dyn BlobStore>,
+    pub(crate) devices: Arc<dyn DeviceLookup>,
+    analyzer: Arc<dyn GcodeAnalyzer>,
+    pub(crate) config: PrintConfig,
+    state: Mutex<State>,
+    /// Serializes every command (validate, append, apply) so two callers cannot both pass a check against the
+    /// same state. Never held while only reading.
+    pub(crate) cmd: tokio::sync::Mutex<()>,
+    pub(crate) runtime: Mutex<HashMap<DeviceId, DeviceRuntime>>,
+}
+
+pub(crate) fn store_err(e: StoreError) -> PrintError {
+    match e {
+        StoreError::NotFound(m) => PrintError::NotFound(m),
+        other => PrintError::Other(other.to_string()),
+    }
+}
+
+pub(crate) fn device_err(e: DeviceError) -> PrintError {
+    match e {
+        DeviceError::Refused(m) => PrintError::Refused(format!("the printer refused: {m}")),
+        other => PrintError::Other(other.to_string()),
+    }
+}
+
+fn refused<T>(msg: impl Into<String>) -> Result<T> {
+    Err(PrintError::Refused(msg.into()))
+}
+
+fn sha256_hex(data: &[u8]) -> String {
+    hex::encode(Sha256::digest(data))
+}
+
+impl PrintManager {
+    /// Rebuild the state by replaying the whole log, then settle anything a crash left half done.
+    pub async fn open(
+        store: Arc<dyn EventStore>,
+        blobs: Arc<dyn BlobStore>,
+        devices: Arc<dyn DeviceLookup>,
+        gcode_analyzer: Arc<dyn GcodeAnalyzer>,
+    ) -> Result<Arc<Self>> {
+        Self::open_with(
+            store,
+            blobs,
+            devices,
+            gcode_analyzer,
+            PrintConfig::default(),
+        )
+        .await
+    }
+
+    pub async fn open_with(
+        store: Arc<dyn EventStore>,
+        blobs: Arc<dyn BlobStore>,
+        devices: Arc<dyn DeviceLookup>,
+        gcode_analyzer: Arc<dyn GcodeAnalyzer>,
+        config: PrintConfig,
+    ) -> Result<Arc<Self>> {
+        const PAGE: usize = 1000;
+        let mut state = State::default();
+        loop {
+            let rows = store
+                .read_all(state.applied_seq, PAGE)
+                .await
+                .map_err(store_err)?;
+            let n = rows.len();
+            for row in &rows {
+                state.apply(row);
+            }
+            if n < PAGE {
+                break;
+            }
+        }
+        let mgr = Arc::new(Self {
+            store,
+            blobs,
+            devices,
+            analyzer: gcode_analyzer,
+            config,
+            state: Mutex::new(state),
+            cmd: tokio::sync::Mutex::new(()),
+            runtime: Mutex::new(HashMap::new()),
+        });
+        mgr.settle_interrupted().await?;
+        Ok(mgr)
+    }
+
+    /// A request cannot stay `Armed` across a restart: the process that was sending it is gone, and nobody
+    /// knows whether the printer got the file. Fail it, so a person looks at the printer and files again.
+    async fn settle_interrupted(&self) -> Result<()> {
+        let _g = self.cmd.lock().await;
+        let armed: Vec<PrintRequestId> = self
+            .lock_state()
+            .requests
+            .values()
+            .filter(|r| r.state == PrintRequestState::Armed)
+            .map(|r| r.id.clone())
+            .collect();
+        for id in armed {
+            tracing::warn!(request = %id, "request was armed when the server stopped; failing it");
+            self.move_to(
+                &id,
+                PrintRequestState::Failed,
+                Some(
+                    "the server stopped while the job was being sent to the printer; check the \
+                     printer, then file the request again"
+                        .into(),
+                ),
+                Actor::System,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn lock_state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn lock_runtime(&self) -> MutexGuard<'_, HashMap<DeviceId, DeviceRuntime>> {
+        self.runtime.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Append events to one stream, then apply the rows the store gives back. Callers hold `cmd`.
+    pub(crate) async fn commit(&self, stream: StreamId, events: Vec<Event>) -> Result<()> {
+        let rows = self
+            .store
+            .append(&stream, events)
+            .await
+            .map_err(store_err)?;
+        let mut st = self.lock_state();
+        for row in &rows {
+            st.apply(row);
+        }
+        Ok(())
+    }
+
+    /// Check the move against `can_become`, then log it. Callers hold `cmd`.
+    pub(crate) async fn move_to(
+        &self,
+        id: &PrintRequestId,
+        to: PrintRequestState,
+        reason: Option<String>,
+        by: Actor,
+    ) -> Result<()> {
+        self.request_for_move(id, to)?;
+        self.commit(
+            StreamId::PrintRequest(id.clone()),
+            vec![Event::PrintRequestMoved {
+                request_id: id.clone(),
+                to,
+                reason,
+                by,
+            }],
+        )
+        .await
+    }
+
+    fn request_for_move(&self, id: &PrintRequestId, to: PrintRequestState) -> Result<PrintRequest> {
+        let st = self.lock_state();
+        let r = st
+            .requests
+            .get(id)
+            .ok_or_else(|| PrintError::NotFound(format!("print request {id}")))?;
+        if !r.state.can_become(to) {
+            return refused(format!(
+                "print request {id} is {:?} and cannot become {to:?}",
+                r.state
+            ));
+        }
+        Ok(r.clone())
+    }
+
+    /// Fetch a blob and check it is byte for byte what its reference says.
+    async fn fetch_verified(&self, blob: &BlobRef) -> Result<Bytes> {
+        let data = self.blobs.get(&blob.sha256).await.map_err(store_err)?;
+        if !sha256_hex(&data).eq_ignore_ascii_case(&blob.sha256) {
+            return refused(format!(
+                "the stored file {} does not match its SHA-256; it was changed or damaged",
+                blob.sha256
+            ));
+        }
+        if data.len() as u64 != blob.size {
+            return refused(format!(
+                "the stored file {} is {} bytes, not the {} the plan was reviewed with",
+                blob.sha256,
+                data.len(),
+                blob.size
+            ));
+        }
+        Ok(data)
+    }
+
+    // ---- reads ------------------------------------------------------------------------------------------------
+
+    /// Every request ever filed, newest first.
+    pub fn list_requests(&self) -> Vec<PrintRequest> {
+        let mut all: Vec<PrintRequest> = self.lock_state().requests.values().cloned().collect();
+        all.sort_by(|a, b| (b.created, &b.id).cmp(&(a.created, &a.id)));
+        all
+    }
+
+    /// Requests a person still has to answer, plus the approved ones waiting to print (for `/health`).
+    pub fn waiting_count(&self) -> u32 {
+        let st = self.lock_state();
+        st.requests
+            .values()
+            .filter(|r| {
+                matches!(
+                    r.state,
+                    PrintRequestState::AwaitingReview | PrintRequestState::Approved
+                )
+            })
+            .count() as u32
+    }
+
+    /// State plus the current and next request for one printer.
+    pub async fn device_availability(&self, device_id: &DeviceId) -> Result<DeviceAvailability> {
+        self.device_availability_at(device_id, Ts::now()).await
+    }
+
+    pub async fn device_availability_at(
+        &self,
+        device_id: &DeviceId,
+        now: Ts,
+    ) -> Result<DeviceAvailability> {
+        let device = self
+            .devices
+            .get(device_id)
+            .ok_or_else(|| PrintError::NotFound(format!("device {device_id}")))?;
+        let status = device.status().await.map_err(device_err)?;
+        let attention = self.offline_note(device_id, now);
+        let st = self.lock_state();
+        let current = st.active_on(device_id).cloned();
+        let approved = st.approved_on(device_id);
+        Ok(DeviceAvailability {
+            device_id: device_id.clone(),
+            state: status.state,
+            available: status.accepts_job() && current.is_none(),
+            next: approved.first().map(|r| (*r).clone()),
+            queued: approved.len() as u32,
+            current,
+            loaded_spool: st.spool_in(device_id).cloned(),
+            attention,
+        })
+    }
+
+    /// The printer's status is `Offline` during a run for longer than the grace period.
+    pub(crate) fn offline_note(&self, device_id: &DeviceId, now: Ts) -> Option<String> {
+        let title = self.lock_state().running_on(device_id)?.title.clone();
+        let since = self.lock_runtime().get(device_id)?.offline_since?;
+        let elapsed = now.0.saturating_sub(since.0).max(0) as u128;
+        (elapsed >= self.config.offline_grace.as_millis()).then(|| {
+            format!(
+                "the printer has been unreachable for {} min during \"{title}\"; the job is still \
+                 shown as running, check the printer",
+                elapsed / 60_000
+            )
+        })
+    }
+
+    // ---- expiry -----------------------------------------------------------------------------------------------
+
+    /// Expire requests that have waited for review longer than `max_age`. Returns the ones that expired.
+    pub async fn expire_stale(&self, now: Ts, max_age: Duration) -> Result<Vec<PrintRequestId>> {
+        let _g = self.cmd.lock().await;
+        let stale: Vec<PrintRequestId> = self
+            .lock_state()
+            .requests
+            .values()
+            .filter(|r| {
+                r.state == PrintRequestState::AwaitingReview
+                    && now.0.saturating_sub(r.updated.0) as i128 >= max_age.as_millis() as i128
+            })
+            .map(|r| r.id.clone())
+            .collect();
+        for id in &stale {
+            self.move_to(
+                id,
+                PrintRequestState::Expired,
+                Some(format!(
+                    "nobody answered within {} h",
+                    max_age.as_secs() / 3600
+                )),
+                Actor::System,
+            )
+            .await?;
+        }
+        Ok(stale)
+    }
+
+    // ---- starting ---------------------------------------------------------------------------------------------
+
+    /// The request `start_next` would take for this printer, after the one-job-at-a-time and filament checks.
+    fn pick_next(&self, device_id: &DeviceId) -> Result<PrintRequest> {
+        let st = self.lock_state();
+        if let Some(active) = st.active_on(device_id) {
+            return refused(format!(
+                "print request {} is already {:?} on this printer; one job at a time",
+                active.id, active.state
+            ));
+        }
+        let Some(next) = st.approved_on(device_id).first().map(|r| (*r).clone()) else {
+            return Err(PrintError::NotFound(format!(
+                "no approved print request waiting for device {device_id}"
+            )));
+        };
+        if let Some(want) = &next.spool_id {
+            match st.spools.get(want) {
+                None => {
+                    return refused(format!(
+                        "request {} expects spool {want}, which was removed",
+                        next.id
+                    ));
+                }
+                Some(s) if s.loaded_in.as_ref() != Some(device_id) => {
+                    return refused(format!(
+                        "request {} expects the {} {} spool ({want}) in this printer; record it with \
+                         load_spool first",
+                        next.id, s.color, s.material
+                    ));
+                }
+                Some(_) => {}
+            }
+        } else if let Some(loaded) = st.spool_in(device_id)
+            && !loaded.material.eq_ignore_ascii_case(&next.summary.material)
+        {
+            return refused(format!(
+                "request {} is {} but the spool recorded in this printer is {}",
+                next.id, next.summary.material, loaded.material
+            ));
+        }
+        Ok(next)
+    }
+
+    async fn fail_armed(&self, id: &PrintRequestId, reason: String) -> Result<()> {
+        let _g = self.cmd.lock().await;
+        let armed = self
+            .lock_state()
+            .requests
+            .get(id)
+            .is_some_and(|r| r.state == PrintRequestState::Armed);
+        if armed {
+            self.move_to(id, PrintRequestState::Failed, Some(reason), Actor::System)
+                .await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn reset_run(&self, device_id: &DeviceId) {
+        let mut rt = self.lock_runtime();
+        let r = rt.entry(device_id.clone()).or_default();
+        r.last_progress = None;
+        r.saw_active = false;
+    }
+}
+
+#[async_trait]
+impl PrintService for PrintManager {
+    async fn file_request(&self, new: NewPrintRequest) -> Result<PrintRequest> {
+        if new.title.trim().is_empty() {
+            return refused("a print request needs a title");
+        }
+        let device = self
+            .devices
+            .get(&new.device_id)
+            .ok_or_else(|| PrintError::NotFound(format!("device {}", new.device_id)))?;
+        let profile = device.profile().clone();
+        if !profile.materials.is_empty()
+            && !profile
+                .materials
+                .iter()
+                .any(|m| m.eq_ignore_ascii_case(&new.material))
+        {
+            return refused(format!(
+                "this printer does not take {}; it takes {}",
+                new.material,
+                profile.materials.join(", ")
+            ));
+        }
+        if !new.preset_family.is_empty() && new.preset_family != profile.preset_family {
+            return refused(format!(
+                "the file was sliced with the {} presets but this printer uses {}",
+                new.preset_family, profile.preset_family
+            ));
+        }
+        if let Some(model) = &new.model
+            && !self.blobs.exists(&model.sha256).await.map_err(store_err)?
+        {
+            return Err(PrintError::NotFound(format!("model file {}", model.sha256)));
+        }
+
+        // The file itself, never the agent's description of it.
+        let data = self.blobs.get(&new.gcode.sha256).await.map_err(store_err)?;
+        let sha256 = sha256_hex(&data);
+        if !sha256.eq_ignore_ascii_case(&new.gcode.sha256) {
+            return refused(format!(
+                "the stored file {} does not match its SHA-256",
+                new.gcode.sha256
+            ));
+        }
+        let gcode = BlobRef {
+            sha256,
+            size: data.len() as u64,
+            name: new.gcode.name.clone(),
+            media_type: new
+                .gcode
+                .media_type
+                .clone()
+                .or_else(|| Some("text/x.gcode".into())),
+        };
+        let analyzer = self.analyzer.clone();
+        let material = new.material.clone();
+        let profile_for_analysis = profile.clone();
+        let report = tokio::task::spawn_blocking(move || {
+            let text = std::str::from_utf8(&data).map_err(|_| "the G-code is not valid text")?;
+            Ok::<_, &'static str>(analyzer.analyze(text, &profile_for_analysis, &material))
+        })
+        .await
+        .map_err(|e| PrintError::Other(format!("G-code analysis did not finish: {e}")))?
+        .map_err(|e| PrintError::Refused(e.into()))?;
+
+        let failed: Vec<String> = report
+            .checks
+            .iter()
+            .filter(|c| !c.ok)
+            .map(|c| format!("{}: {}", c.name, c.detail))
+            .collect();
+        if !failed.is_empty() {
+            return refused(format!(
+                "the G-code failed {} check(s): {}",
+                failed.len(),
+                failed.join("; ")
+            ));
+        }
+        if report.layers == 0 || !report.filament_g.is_finite() || report.filament_g <= 0.0 {
+            return refused("the G-code prints nothing: no layers or no filament used");
+        }
+
+        let summary = PrintSummary {
+            weight_g: report.filament_g,
+            time_s: report.time_s,
+            layers: report.layers,
+            material: new.material.clone(),
+            nozzle_c: report.max_nozzle_c,
+            bed_c: report.max_bed_c,
+            preset_family: profile.preset_family.clone(),
+            settings: new.settings.clone(),
+        };
+
+        let _g = self.cmd.lock().await;
+        if let Some(spool_id) = &new.spool_id {
+            let st = self.lock_state();
+            let spool = st
+                .spools
+                .get(spool_id)
+                .ok_or_else(|| PrintError::NotFound(format!("spool {spool_id}")))?;
+            if !spool.material.eq_ignore_ascii_case(&new.material) {
+                return refused(format!(
+                    "spool {spool_id} is {} but the print is {}",
+                    spool.material, new.material
+                ));
+            }
+            if !spool.has_enough_for(summary.weight_g) {
+                return refused(format!(
+                    "spool {spool_id} has {:.0} g left; the print needs {:.0} g plus a 10 g margin",
+                    spool.remaining_g, summary.weight_g
+                ));
+            }
+        }
+
+        let now = Ts::now();
+        let request = PrintRequest {
+            id: PrintRequestId::new(),
+            device_id: new.device_id,
+            title: new.title,
+            note: new.note,
+            model: new.model,
+            gcode,
+            summary,
+            spool_id: new.spool_id,
+            state: PrintRequestState::Drafted,
+            created: now,
+            updated: now,
+            reason: None,
+        };
+        debug_assert!(request.state.can_become(PrintRequestState::AwaitingReview));
+        // Filing is the agent's door (`file_request` is agent-callable only), so the log records an agent.
+        let by = Actor::Agent;
+        let id = request.id.clone();
+        self.commit(
+            StreamId::PrintRequest(id.clone()),
+            vec![
+                Event::PrintRequestFiled { request },
+                Event::PrintRequestMoved {
+                    request_id: id.clone(),
+                    to: PrintRequestState::AwaitingReview,
+                    reason: None,
+                    by,
+                },
+            ],
+        )
+        .await?;
+        self.get(&id).await
+    }
+
+    async fn get(&self, id: &PrintRequestId) -> Result<PrintRequest> {
+        self.lock_state()
+            .requests
+            .get(id)
+            .cloned()
+            .ok_or_else(|| PrintError::NotFound(format!("print request {id}")))
+    }
+
+    async fn queue(&self) -> Result<QueueView> {
+        let st = self.lock_state();
+        let queue = st
+            .order
+            .iter()
+            .filter_map(|i| st.requests.get(i).cloned())
+            .collect();
+        let mut awaiting_review: Vec<PrintRequest> = st
+            .requests
+            .values()
+            .filter(|r| r.state == PrintRequestState::AwaitingReview)
+            .cloned()
+            .collect();
+        awaiting_review.sort_by(|a, b| (a.created, &a.id).cmp(&(b.created, &b.id)));
+        Ok(QueueView {
+            queue,
+            awaiting_review,
+        })
+    }
+
+    async fn approve(&self, id: &PrintRequestId) -> Result<PrintRequest> {
+        let _g = self.cmd.lock().await;
+        self.move_to(id, PrintRequestState::Approved, None, Actor::Person)
+            .await?;
+        self.get(id).await
+    }
+
+    async fn decline(&self, id: &PrintRequestId, reason: Option<String>) -> Result<PrintRequest> {
+        let _g = self.cmd.lock().await;
+        self.move_to(id, PrintRequestState::Declined, reason, Actor::Person)
+            .await?;
+        self.get(id).await
+    }
+
+    async fn cancel(&self, id: &PrintRequestId, by: Actor) -> Result<PrintRequest> {
+        let _g = self.cmd.lock().await;
+        let r = self.request_for_move(id, PrintRequestState::Cancelled)?;
+        if by == Actor::Agent && r.state != PrintRequestState::AwaitingReview {
+            // An agent may withdraw a request nobody has answered yet. Nothing approved, armed or running is its
+            // to cancel.
+            return refused(format!(
+                "an agent can only withdraw a request that is awaiting review; {id} is {:?}",
+                r.state
+            ));
+        }
+        let mut reason = None;
+        if r.state == PrintRequestState::Running {
+            reason = Some("stopped while running".to_string());
+            match self.devices.get(&r.device_id) {
+                Some(device) => {
+                    if let Err(e) = device.stop().await {
+                        tracing::warn!(request = %id, "printer did not confirm stop: {e}");
+                        reason = Some(format!(
+                            "cancelled on the server, but the printer did not confirm the stop \
+                             ({e}); check the printer"
+                        ));
+                    }
+                }
+                None => {
+                    reason =
+                        Some("cancelled on the server; the printer is no longer registered".into());
+                }
+            }
+        }
+        self.move_to(id, PrintRequestState::Cancelled, reason, by)
+            .await?;
+        self.get(id).await
+    }
+
+    async fn reorder(&self, order: Vec<PrintRequestId>) -> Result<()> {
+        let _g = self.cmd.lock().await;
+        {
+            let st = self.lock_state();
+            let mut want: Vec<&PrintRequestId> = st.order.iter().collect();
+            let mut got: Vec<&PrintRequestId> = order.iter().collect();
+            want.sort();
+            got.sort();
+            if want != got {
+                return refused(
+                    "the new order must list every approved request exactly once, and nothing else",
+                );
+            }
+        }
+        self.commit(StreamId::Server, vec![Event::PrintQueueReordered { order }])
+            .await
+    }
+
+    async fn start_next(
+        &self,
+        device_id: &DeviceId,
+        bed_clear: bool,
+        filament_loaded: bool,
+        level_bed: bool,
+    ) -> Result<PrintRequest> {
+        if !bed_clear || !filament_loaded {
+            return refused(
+                "a person must confirm the bed is clear and the filament is loaded before a print starts",
+            );
+        }
+        let device = self
+            .devices
+            .get(device_id)
+            .ok_or_else(|| PrintError::NotFound(format!("device {device_id}")))?;
+        let status = device.status().await.map_err(device_err)?;
+        if !status.accepts_job() {
+            return refused(format!(
+                "the printer is {:?} and cannot take a job now",
+                status.state
+            ));
+        }
+
+        let candidate = self.pick_next(device_id)?;
+        // What prints is exactly what was reviewed: read the file again and compare its hash.
+        let data = self.fetch_verified(&candidate.gcode).await?;
+
+        let request = {
+            let _g = self.cmd.lock().await;
+            // Nothing may have changed while the file was read.
+            let again = self.pick_next(device_id)?;
+            if again.id != candidate.id || again.gcode != candidate.gcode {
+                return refused("the queue changed while the print was being prepared; try again");
+            }
+            self.move_to(&again.id, PrintRequestState::Armed, None, Actor::Person)
+                .await?;
+            again
+        };
+        let id = request.id.clone();
+
+        let file_name = format!("{id}.gcode");
+        if let Err(e) = device.upload(&file_name, data).await {
+            let msg = format!("sending the file to the printer failed: {e}");
+            self.fail_armed(&id, msg.clone()).await?;
+            return Err(PrintError::Other(msg));
+        }
+
+        let _g = self.cmd.lock().await;
+        let current = self.get(&id).await?.state;
+        if current != PrintRequestState::Armed {
+            return refused(format!(
+                "print request {id} became {current:?} while it was being sent; nothing was started"
+            ));
+        }
+        if let Err(e) = device.start(&file_name, StartOptions { level_bed }).await {
+            let msg = format!("the printer did not start the job: {e}");
+            self.move_to(
+                &id,
+                PrintRequestState::Failed,
+                Some(msg.clone()),
+                Actor::System,
+            )
+            .await?;
+            return Err(PrintError::Other(msg));
+        }
+        self.move_to(&id, PrintRequestState::Running, None, Actor::System)
+            .await?;
+        self.reset_run(device_id);
+        self.get(&id).await
+    }
+
+    async fn spools(&self) -> Result<Vec<Spool>> {
+        Ok(self.lock_state().spools.values().cloned().collect())
+    }
+
+    async fn add_spool(&self, new: AddSpool) -> Result<Spool> {
+        if new.material.trim().is_empty() {
+            return refused("a spool needs a material");
+        }
+        if !new.initial_g.is_finite() || new.initial_g <= 0.0 {
+            return refused("a spool needs a starting weight above 0 g");
+        }
+        let diameter_mm = new.diameter_mm.unwrap_or(1.75);
+        if !diameter_mm.is_finite() || diameter_mm <= 0.0 {
+            return refused("the filament diameter must be above 0 mm");
+        }
+        let spool = Spool {
+            id: SpoolId::new(),
+            material: new.material.trim().to_string(),
+            color: new.color,
+            brand: new.brand,
+            diameter_mm,
+            initial_g: new.initial_g,
+            remaining_g: new.initial_g,
+            loaded_in: None,
+        };
+        let _g = self.cmd.lock().await;
+        self.commit(
+            StreamId::Spool(spool.id.clone()),
+            vec![Event::SpoolAdded {
+                spool: spool.clone(),
+            }],
+        )
+        .await?;
+        Ok(spool)
+    }
+
+    async fn load_spool(&self, spool_id: &SpoolId, device_id: Option<DeviceId>) -> Result<()> {
+        let _g = self.cmd.lock().await;
+        let mut events: Vec<(SpoolId, Event)> = Vec::new();
+        {
+            let st = self.lock_state();
+            let spool = st
+                .spools
+                .get(spool_id)
+                .ok_or_else(|| PrintError::NotFound(format!("spool {spool_id}")))?;
+            if let Some(d) = &device_id
+                && self.devices.get(d).is_none()
+            {
+                return Err(PrintError::NotFound(format!("device {d}")));
+            }
+            if spool.loaded_in == device_id {
+                return Ok(());
+            }
+            // Swapping filament under a running job would charge the wrong spool.
+            let mut touched: Vec<&DeviceId> = Vec::new();
+            touched.extend(spool.loaded_in.as_ref());
+            touched.extend(device_id.as_ref());
+            for d in touched {
+                if let Some(active) = st.active_on(d) {
+                    return refused(format!(
+                        "print request {} is {:?} on that printer; change the spool after it ends",
+                        active.id, active.state
+                    ));
+                }
+            }
+            if let Some(d) = &device_id
+                && let Some(other) = st.spool_in(d)
+            {
+                events.push((
+                    other.id.clone(),
+                    Event::SpoolLoaded {
+                        spool_id: other.id.clone(),
+                        device_id: None,
+                    },
+                ));
+            }
+            events.push((
+                spool_id.clone(),
+                Event::SpoolLoaded {
+                    spool_id: spool_id.clone(),
+                    device_id,
+                },
+            ));
+        }
+        for (id, event) in events {
+            self.commit(StreamId::Spool(id), vec![event]).await?;
+        }
+        Ok(())
+    }
+
+    async fn remove_spool(&self, spool_id: &SpoolId) -> Result<()> {
+        let _g = self.cmd.lock().await;
+        {
+            let st = self.lock_state();
+            let spool = st
+                .spools
+                .get(spool_id)
+                .ok_or_else(|| PrintError::NotFound(format!("spool {spool_id}")))?;
+            if let Some(d) = &spool.loaded_in
+                && let Some(active) = st.active_on(d)
+            {
+                return refused(format!(
+                    "print request {} is {:?} with this spool; remove it after the print ends",
+                    active.id, active.state
+                ));
+            }
+        }
+        self.commit(
+            StreamId::Spool(spool_id.clone()),
+            vec![Event::SpoolRemoved {
+                spool_id: spool_id.clone(),
+            }],
+        )
+        .await
+    }
+}

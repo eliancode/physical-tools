@@ -1,0 +1,106 @@
+# API
+
+Served by `physical-server` on `http://127.0.0.1:7878` (plus the tailnet address when `tailscale = true`). No auth: the
+tailnet and loopback are the trust boundary. The server never binds `0.0.0.0`. Shapes come from
+`crates/physical-types/src/api.rs` and `event.rs`; `physical-server print-schema` prints the JSON Schema.
+
+Two surfaces:
+
+- `/mcp`: the endpoint coding agents use (Claude Code, and T3 Code through it). See below.
+- `/v1/...` and `/health`: the HTTP API the person's own clients use (devices, print queue, filament, files, live
+  stream).
+
+## Conventions (HTTP)
+
+- Bodies are JSON. Errors are `{"error": "<message>", "code": "<code>"}`. Internal failures are a generic
+  `500 internal`; the detail goes to the server log only.
+- Status codes: `400` for a malformed id or `websocket_required`; `404 not_found` and `unsupported_version`;
+  `409 refused` (the print manager refused: nothing queued, printer busy, G-code changed since review) and
+  `device_refused`; `415 unsupported_media_type`; `422` for well-formed but unacceptable input (`invalid_body`,
+  `invalid_query`, `confirmation_required`, `duplicate_ids`, `invalid_spool`); `malformed_json` and `bad_body`
+  for unreadable bodies; `501 not_supported`; `503 device_unreachable`, and `/health` when a core service fails.
+- Timestamps are Unix milliseconds. Ids are prefixed strings (`dev_…`, `preq_…`, `spool_…`).
+- An unknown version (`/v7/...`) answers `404 unsupported_version` and names the versions served.
+
+## Version-independent
+
+| Method | Path | Returns |
+|---|---|---|
+| GET | `/health` | `Health`: `ok`, `server_version`, `uptime_s`, `event_seq`, `devices` (`device_id`, `name`, `reachable`), `print_requests_waiting`, `disk_free_bytes`, `warnings`. `200` when `ok`; `503` when the event log or a core service fails. An unreachable printer is a warning, not a failure. |
+| GET | `/api/versions` | `{server_version, supported: ["v1"]}` |
+
+## v1
+
+### Devices
+
+| Method | Path | Returns |
+|---|---|---|
+| GET | `/v1/devices` | `{devices: [{info, status}]}`. A printer that does not answer in 3 s is `offline`. |
+| GET | `/v1/devices/{id}/status` | `DeviceStatus` |
+
+### Print requests and queue
+
+A print starts only through `POST /v1/devices/{id}/start-next`, and only with a body saying both `bed_clear: true` and
+`filament_loaded: true`; anything else is `422 confirmation_required`. `?level_bed=true` runs bed leveling first
+(off by default). Agents file requests; a person approves them into the queue.
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| GET | `/v1/print-requests/{id}` | | `PrintRequest` |
+| POST | `/v1/print-requests/{id}/approve` | | `PrintRequest` (joins the queue) |
+| POST | `/v1/print-requests/{id}/decline` | `{reason?}` (optional) | `PrintRequest` |
+| POST | `/v1/print-requests/{id}/cancel` | | `PrintRequest` (recorded as the person's action) |
+| GET | `/v1/queue` | | `{queue: [PrintRequest], awaiting_review: [PrintRequest]}` |
+| POST | `/v1/queue/reorder` | `{order: [id, ...]}` | `204`; `422 duplicate_ids`; `409 refused` |
+| POST | `/v1/devices/{id}/start-next?level_bed=` | `{bed_clear, filament_loaded}` | `200` `PrintRequest`; `404` unknown device; `409 refused` |
+
+### Filament
+
+| Method | Path | Body | Returns |
+|---|---|---|---|
+| GET | `/v1/spools` | | `{spools: [Spool]}` |
+| POST | `/v1/spools` | `{material, color, brand?, diameter_mm?, initial_g}` | `201` `Spool`; `422 invalid_spool` |
+| POST | `/v1/spools/{id}/load` | `{device_id?}` (optional) | `204`; omit `device_id` to unload |
+| DELETE | `/v1/spools/{id}` | | `204` |
+
+### Blobs
+
+`GET /v1/blobs/{sha256}` returns the bytes. Content-addressed: `Cache-Control: public, max-age=31536000, immutable`,
+`ETag` = the hash, `304` on `If-None-Match`. The type comes from the content (STEP, STL, G-code, glTF, PNG), otherwise
+`application/octet-stream`. Never HTML or SVG.
+
+### Live stream
+
+`GET /v1/stream?after=<seq>` upgrades to a WebSocket of JSON messages tagged by `type`:
+
+- `event`: `{type, event: StoredEvent}`. Every logged row with `seq > after`, once and in order (the log is replayed,
+  then live rows follow; no gaps, no duplicates at the handover).
+- `device_status`: `{type, status}`. Live only, never logged.
+- `lagged`: `{type, missed}`. The client was too slow; the server closes with code `1013`. Reconnect with `after` set
+  to the last `seq` handled.
+
+A shutdown closes open streams with `1001`.
+
+## `/mcp`
+
+One endpoint: `POST http://127.0.0.1:7878/mcp`. The minimal MCP "Streamable HTTP" subset:
+
+- Each request is one JSON-RPC 2.0 message (or a batch); the answer is `application/json`. The server never opens an
+  SSE stream.
+- Notifications get `202 Accepted`. `GET` and `DELETE` are `405`.
+- Methods: `initialize`, `notifications/*`, `ping`, `tools/list`, `tools/call`, `resources/list`, `resources/read`.
+  Other methods get `-32601`.
+- `initialize` answers with the server `instructions` (`instructions.md` at the server root, the text agents read first:
+  how to work with the person, the default layout, print rules) and the capabilities `tools` and `resources`.
+- Tool results are text plus `structuredContent`. A refused call says which permission mode or capability would allow it
+  and does nothing. Tool errors are readable messages, not transport errors.
+
+Tools (registered in `crates/physical-tools/src/tools/mod.rs`): `list_devices`, `printer_status`, `queue_status`,
+`list_filament`, `list_presets`, `cad_build`, `slice_model`, `file_print_request`, and the print-control and
+filament tools (`start_print`, `cancel_print`, `withdraw_print_request`, `decline_print_request`, `reorder_queue`,
+`add_spool`, `load_spool`, `remove_spool`). Each call is checked against `[permissions]` before it runs. Tools take
+absolute paths inside the `roots` folders only.
+
+Resources: `resources/list` and `resources/read` work, but no resource is registered yet, so the list is empty.
+Tool results carry `_meta.ui.resourceUri = "ui://physical/viewer"` (the 3D viewer MCP App, the source is
+`apps/viewer.html`). That resource is not served yet, so T3 Code has nothing to show under those calls.

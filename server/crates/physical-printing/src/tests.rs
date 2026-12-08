@@ -1,0 +1,844 @@
+//! Behaviour tests for the print manager, against in-memory doubles of the store and the printers.
+
+use crate::testutil::*;
+use crate::{AgentPrintPort, PrintError, PrintService};
+use physical_gcode::Check;
+use physical_types::device::PrinterState;
+use physical_types::event::{Actor, Event};
+use physical_types::printing::PrintRequestState::{self, *};
+use physical_types::*;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+fn refused(r: Result<impl std::fmt::Debug, PrintError>) -> String {
+    match r {
+        Err(PrintError::Refused(m)) => m,
+        other => panic!("expected Refused, got {other:?}"),
+    }
+}
+
+fn not_found(r: Result<impl std::fmt::Debug, PrintError>) {
+    assert!(
+        matches!(r, Err(PrintError::NotFound(_))),
+        "expected NotFound, got {r:?}"
+    );
+}
+
+fn moves(store: &MemStore) -> Vec<(PrintRequestState, Actor)> {
+    store
+        .events()
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::PrintRequestMoved { to, by, .. } => Some((to, by)),
+            _ => None,
+        })
+        .collect()
+}
+
+async fn state_of(rig: &Rig, id: &PrintRequestId) -> PrintRequestState {
+    rig.mgr.get(id).await.unwrap().state
+}
+
+// ---- filing ---------------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn happy_path_files_approves_starts_and_finishes() {
+    let rig = Rig::new().await;
+    let p = rig.printer().clone();
+    let spool = rig.spool("PLA", 1000.0).await;
+    rig.mgr.load_spool(&spool.id, Some(p.id())).await.unwrap();
+
+    let r = rig.file().await;
+    assert_eq!(r.state, AwaitingReview);
+    let q = rig.mgr.queue().await.unwrap();
+    assert!(q.queue.is_empty());
+    assert_eq!(q.awaiting_review.len(), 1);
+
+    let r = rig.mgr.approve(&r.id).await.unwrap();
+    assert_eq!(r.state, Approved);
+    assert_eq!(rig.mgr.queue().await.unwrap().queue[0].id, r.id);
+
+    let started = rig.mgr.start_next(&p.id(), true, true, true).await.unwrap();
+    assert_eq!(started.state, Running);
+    assert_eq!(p.uploads.lock().unwrap().len(), 1);
+    assert_eq!(
+        p.starts.lock().unwrap()[0],
+        (format!("{}.gcode", r.id), true)
+    );
+
+    rig.mgr
+        .observe_status(p.set(PrinterState::Printing, Some(0.5)), Ts::now())
+        .await
+        .unwrap();
+    rig.mgr
+        .observe_status(p.set(PrinterState::Finished, Some(1.0)), Ts::now())
+        .await
+        .unwrap();
+    assert_eq!(state_of(&rig, &r.id).await, Done);
+    let left = rig.mgr.spools().await.unwrap()[0].remaining_g;
+    assert!((left - (1000.0 - 42.5)).abs() < 0.01, "{left}");
+
+    let actors: Vec<_> = moves(&rig.store);
+    let run = Actor::Agent;
+    assert_eq!(
+        actors,
+        vec![
+            (AwaitingReview, run),
+            (Approved, Actor::Person),
+            (Armed, Actor::Person),
+            (Running, Actor::System),
+            (Done, Actor::System),
+        ]
+    );
+    let first = &rig.store.events()[2];
+    assert!(
+        matches!(first, Event::PrintRequestFiled { request } if request.state == Drafted),
+        "{first:?}"
+    );
+}
+
+#[tokio::test]
+async fn summary_comes_from_the_report_not_the_agent() {
+    let rig = Rig::new().await;
+    let r = rig.file().await;
+    let s = &r.summary;
+    assert_eq!(
+        (s.weight_g, s.time_s, s.layers, s.nozzle_c, s.bed_c),
+        (42.5, 5400, 120, 220.0, 60.0)
+    );
+    assert_eq!(s.material, "PLA");
+    assert_eq!(s.preset_family, "elegoo-cc2");
+    assert_eq!(s.settings["quality"], "standard");
+    assert_eq!(rig.analyzer.calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn failing_report_is_refused_with_its_checks() {
+    let rig = Rig::new().await;
+    rig.analyzer.report.lock().unwrap().checks.push(Check {
+        name: "fits_bed".into(),
+        ok: false,
+        detail: "x reaches 300 mm".into(),
+    });
+    let msg = refused(rig.mgr.file_request(rig.new_request().await).await);
+    assert!(msg.contains("fits_bed: x reaches 300 mm"), "{msg}");
+    assert!(!msg.contains("homes_first"), "{msg}");
+    assert!(rig.mgr.list_requests().is_empty());
+    assert!(rig.store.events().is_empty());
+}
+
+#[tokio::test]
+async fn filing_refusals() {
+    let rig = Rig::new().await;
+
+    let mut n = rig.new_request().await;
+    n.device_id = DeviceId::new();
+    not_found(rig.mgr.file_request(n).await);
+
+    let mut n = rig.new_request().await;
+    n.gcode.sha256 = "00".repeat(32);
+    not_found(rig.mgr.file_request(n).await);
+
+    let mut n = rig.new_request().await;
+    n.material = "TPU".into();
+    refused(rig.mgr.file_request(n).await);
+
+    let mut n = rig.new_request().await;
+    n.title = "  ".into();
+    refused(rig.mgr.file_request(n).await);
+
+    let mut n = rig.new_request().await;
+    n.preset_family = "bambu-x1".into();
+    refused(rig.mgr.file_request(n).await);
+
+    // Nothing to print.
+    rig.analyzer.report.lock().unwrap().layers = 0;
+    refused(rig.mgr.file_request(rig.new_request().await).await);
+
+    assert!(rig.store.events().is_empty());
+}
+
+#[tokio::test]
+async fn named_spool_must_match_and_have_enough() {
+    let rig = Rig::new().await;
+    let petg = rig.spool("PETG", 1000.0).await;
+    let small = rig.spool("PLA", 50.0).await; // 42.5 g + 10 g margin does not fit
+    let good = rig.spool("pla", 1000.0).await;
+
+    let mut n = rig.new_request().await;
+    n.spool_id = Some(SpoolId::new());
+    not_found(rig.mgr.file_request(n).await);
+
+    let mut n = rig.new_request().await;
+    n.spool_id = Some(petg.id);
+    assert!(refused(rig.mgr.file_request(n).await).contains("PETG"));
+
+    let mut n = rig.new_request().await;
+    n.spool_id = Some(small.id);
+    assert!(refused(rig.mgr.file_request(n).await).contains("50 g left"));
+
+    let mut n = rig.new_request().await;
+    n.spool_id = Some(good.id.clone());
+    let r = rig.mgr.file_request(n).await.unwrap();
+    assert_eq!(r.spool_id, Some(good.id));
+}
+
+// ---- review ---------------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn only_the_person_moves_a_request_out_of_review() {
+    let rig = Rig::new().await;
+    let p = rig.printer().id();
+    let r = rig.file().await;
+
+    // Not approved yet: nothing to start.
+    not_found(rig.mgr.start_next(&p, true, true, false).await);
+
+    let d = rig.file().await;
+    let d = rig
+        .mgr
+        .decline(&d.id, Some("too big".into()))
+        .await
+        .unwrap();
+    assert_eq!((d.state, d.reason.as_deref()), (Declined, Some("too big")));
+    refused(rig.mgr.approve(&d.id).await);
+
+    let c = rig.file().await;
+    assert_eq!(
+        rig.mgr.cancel(&c.id, Actor::Person).await.unwrap().state,
+        Cancelled
+    );
+
+    rig.mgr.approve(&r.id).await.unwrap();
+    refused(rig.mgr.approve(&r.id).await);
+    refused(rig.mgr.decline(&r.id, None).await);
+    not_found(rig.mgr.approve(&PrintRequestId::new()).await);
+}
+
+#[tokio::test]
+async fn agent_port_files_and_withdraws_only_unreviewed_requests() {
+    let rig = Rig::new().await;
+    let port = AgentPrintPort::new(rig.mgr.clone());
+
+    let r = port.file_request(rig.new_request().await).await.unwrap();
+    assert_eq!(r.state, AwaitingReview);
+
+    // Already approved by a person: the agent may not withdraw it.
+    let approved = port.file_request(rig.new_request().await).await.unwrap();
+    rig.mgr.approve(&approved.id).await.unwrap();
+    refused(port.withdraw(&approved.id).await);
+
+    let w = port.withdraw(&r.id).await.unwrap();
+    assert_eq!(w.state, Cancelled);
+    assert!(matches!(
+        moves(&rig.store).last(),
+        Some((Cancelled, Actor::Agent))
+    ));
+}
+
+#[tokio::test]
+async fn expire_stale_expires_only_old_unanswered_requests() {
+    let rig = Rig::new().await;
+    let old = rig.file().await;
+    let approved = rig.file_approved().await;
+    let max_age = crate::DEFAULT_REVIEW_MAX_AGE;
+
+    assert!(
+        rig.mgr
+            .expire_stale(Ts::now(), max_age)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let later = Ts(old.updated.0 + max_age.as_millis() as i64 + 1);
+    let expired = rig.mgr.expire_stale(later, max_age).await.unwrap();
+    assert_eq!(expired, vec![old.id.clone()]);
+    let old = rig.mgr.get(&old.id).await.unwrap();
+    assert_eq!(old.state, Expired);
+    assert!(old.reason.unwrap().contains("24 h"));
+    assert_eq!(state_of(&rig, &approved.id).await, Approved);
+}
+
+// ---- queue ----------------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn reorder_takes_only_a_permutation_of_the_approved() {
+    let rig = Rig::new().await;
+    let a = rig.file_approved().await;
+    let b = rig.file_approved().await;
+    let c = rig.file_approved().await;
+    let waiting = rig.file().await;
+
+    refused(rig.mgr.reorder(vec![a.id.clone(), b.id.clone()]).await);
+    refused(
+        rig.mgr
+            .reorder(vec![
+                a.id.clone(),
+                b.id.clone(),
+                c.id.clone(),
+                waiting.id.clone(),
+            ])
+            .await,
+    );
+    refused(
+        rig.mgr
+            .reorder(vec![a.id.clone(), a.id.clone(), c.id.clone()])
+            .await,
+    );
+
+    rig.mgr
+        .reorder(vec![c.id.clone(), a.id.clone(), b.id.clone()])
+        .await
+        .unwrap();
+    let q = rig.mgr.queue().await.unwrap();
+    let ids: Vec<_> = q.queue.iter().map(|r| r.id.clone()).collect();
+    assert_eq!(ids, vec![c.id.clone(), a.id.clone(), b.id.clone()]);
+    assert_eq!(q.awaiting_review[0].id, waiting.id);
+
+    // The new order decides what prints next, and it survives a restart.
+    let started = rig
+        .mgr
+        .start_next(&rig.printer().id(), true, true, false)
+        .await
+        .unwrap();
+    assert_eq!(started.id, c.id);
+    let reopened = rig.reopen().await;
+    let ids: Vec<_> = reopened
+        .queue()
+        .await
+        .unwrap()
+        .queue
+        .iter()
+        .map(|r| r.id.clone())
+        .collect();
+    assert_eq!(ids, vec![a.id, b.id]);
+}
+
+// ---- starting -------------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn start_refuses_without_both_confirmations() {
+    let rig = Rig::new().await;
+    let r = rig.file_approved().await;
+    let p = rig.printer().id();
+    refused(rig.mgr.start_next(&p, false, true, false).await);
+    refused(rig.mgr.start_next(&p, true, false, false).await);
+    refused(rig.mgr.start_next(&p, false, false, false).await);
+    assert_eq!(state_of(&rig, &r.id).await, Approved);
+    assert!(rig.printer().uploads.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn start_refuses_a_busy_or_unknown_printer() {
+    let rig = Rig::new().await;
+    let r = rig.file_approved().await;
+    not_found(
+        rig.mgr
+            .start_next(&DeviceId::new(), true, true, false)
+            .await,
+    );
+    for s in [
+        PrinterState::Printing,
+        PrinterState::Offline,
+        PrinterState::Error,
+        PrinterState::Busy,
+    ] {
+        rig.printer().set(s, None);
+        refused(
+            rig.mgr
+                .start_next(&rig.printer().id(), true, true, false)
+                .await,
+        );
+    }
+    assert_eq!(state_of(&rig, &r.id).await, Approved);
+}
+
+#[tokio::test]
+async fn one_job_per_printer_and_requests_go_to_their_own_printer() {
+    let rig = Rig::with(test_config(), 2).await;
+    let first = rig.running().await;
+    let second = rig.file_approved().await;
+    // The fake still reports Idle, but the manager knows a job is running there.
+    let msg = refused(
+        rig.mgr
+            .start_next(&rig.printer().id(), true, true, false)
+            .await,
+    );
+    assert!(msg.contains(first.id.as_str()), "{msg}");
+    assert_eq!(state_of(&rig, &second.id).await, Approved);
+
+    // Nothing is queued for the second printer.
+    not_found(
+        rig.mgr
+            .start_next(&rig.printers[1].id(), true, true, false)
+            .await,
+    );
+    let other = rig.new_request_for(1).await;
+    let other = rig.mgr.file_request(other).await.unwrap();
+    rig.mgr.approve(&other.id).await.unwrap();
+    let s = rig
+        .mgr
+        .start_next(&rig.printers[1].id(), true, true, false)
+        .await
+        .unwrap();
+    assert_eq!(s.id, other.id);
+}
+
+#[tokio::test]
+async fn changed_gcode_is_refused_at_start() {
+    let rig = Rig::new().await;
+    let r = rig.file_approved().await;
+    rig.blobs
+        .tamper(&r.gcode.sha256, b"G1 X999 ; not what was reviewed\n");
+    let msg = refused(
+        rig.mgr
+            .start_next(&rig.printer().id(), true, true, false)
+            .await,
+    );
+    assert!(msg.contains("SHA-256"), "{msg}");
+    assert_eq!(state_of(&rig, &r.id).await, Approved);
+    assert!(rig.printer().uploads.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn failed_upload_ends_failed_not_armed() {
+    let rig = Rig::new().await;
+    let r = rig.file_approved().await;
+    rig.printer().fail_upload.store(true, Ordering::SeqCst);
+    let e = rig
+        .mgr
+        .start_next(&rig.printer().id(), true, true, false)
+        .await;
+    assert!(matches!(e, Err(PrintError::Other(_))), "{e:?}");
+    let r = rig.mgr.get(&r.id).await.unwrap();
+    assert_eq!(r.state, Failed);
+    assert!(r.reason.unwrap().contains("connection reset"));
+    assert!(rig.printer().starts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn failed_start_ends_failed() {
+    let rig = Rig::new().await;
+    let r = rig.file_approved().await;
+    rig.printer().fail_start.store(true, Ordering::SeqCst);
+    assert!(
+        rig.mgr
+            .start_next(&rig.printer().id(), true, true, false)
+            .await
+            .is_err()
+    );
+    let r = rig.mgr.get(&r.id).await.unwrap();
+    assert_eq!(r.state, Failed);
+    assert!(r.reason.unwrap().contains("door open"));
+    assert_eq!(rig.printer().uploads.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn cancel_during_upload_starts_nothing() {
+    let rig = Rig::new().await;
+    let r = rig.file_approved().await;
+    let p = rig.printer().clone();
+    p.hold_upload.store(true, Ordering::SeqCst);
+    let mgr = rig.mgr.clone();
+    let id = p.id();
+    let task = tokio::spawn(async move { mgr.start_next(&id, true, true, false).await });
+    p.upload_entered.notified().await;
+    assert_eq!(state_of(&rig, &r.id).await, Armed);
+    rig.mgr.cancel(&r.id, Actor::Person).await.unwrap();
+    p.release_upload.notify_one();
+    refused(task.await.unwrap());
+    assert_eq!(state_of(&rig, &r.id).await, Cancelled);
+    assert!(p.starts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn cancelling_a_running_print_stops_the_printer() {
+    let rig = Rig::new().await;
+    let r = rig.running().await;
+    let c = rig.mgr.cancel(&r.id, Actor::Person).await.unwrap();
+    assert_eq!(c.state, Cancelled);
+    assert_eq!(rig.printer().stops.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn start_refuses_when_the_wrong_spool_is_loaded() {
+    let rig = Rig::new().await;
+    let petg = rig.spool("PETG", 1000.0).await;
+    rig.mgr
+        .load_spool(&petg.id, Some(rig.printer().id()))
+        .await
+        .unwrap();
+    let r = rig.file_approved().await;
+    refused(
+        rig.mgr
+            .start_next(&rig.printer().id(), true, true, false)
+            .await,
+    );
+    assert_eq!(state_of(&rig, &r.id).await, Approved);
+}
+
+// ---- replay ---------------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn reopening_replays_to_identical_state() {
+    let rig = Rig::new().await;
+    let p = rig.printer().clone();
+    let spool = rig.spool("PLA", 500.0).await;
+    let spare = rig.spool("PETG", 750.0).await;
+    rig.mgr.load_spool(&spool.id, Some(p.id())).await.unwrap();
+    let done = rig.running().await;
+    rig.mgr
+        .observe_status(p.set(PrinterState::Finished, Some(1.0)), Ts::now())
+        .await
+        .unwrap();
+    let a = rig.file_approved().await;
+    let b = rig.file_approved().await;
+    rig.mgr
+        .reorder(vec![b.id.clone(), a.id.clone()])
+        .await
+        .unwrap();
+    let declined = rig.file().await;
+    rig.mgr
+        .decline(&declined.id, Some("no".into()))
+        .await
+        .unwrap();
+    rig.file().await;
+    rig.mgr.remove_spool(&spare.id).await.unwrap();
+
+    let reopened = rig.reopen().await;
+    assert_eq!(*reopened.lock_state(), *rig.mgr.lock_state());
+    assert_eq!(
+        reopened.queue().await.unwrap().queue,
+        rig.mgr.queue().await.unwrap().queue
+    );
+    assert_eq!(reopened.get(&done.id).await.unwrap().state, Done);
+    assert_eq!(reopened.spools().await.unwrap().len(), 1);
+    // Reopening wrote nothing.
+    let n = rig.store.events().len();
+    rig.reopen().await;
+    assert_eq!(rig.store.events().len(), n);
+}
+
+#[tokio::test]
+async fn a_request_armed_at_shutdown_is_failed_on_open() {
+    let rig = Rig::new().await;
+    let r = rig.file_approved().await;
+    use physical_store::EventStore;
+    rig.store
+        .append(
+            &StreamId::PrintRequest(r.id.clone()),
+            vec![Event::PrintRequestMoved {
+                request_id: r.id.clone(),
+                to: Armed,
+                reason: None,
+                by: Actor::Person,
+            }],
+        )
+        .await
+        .unwrap();
+    let reopened = rig.reopen().await;
+    let r = reopened.get(&r.id).await.unwrap();
+    assert_eq!(r.state, Failed);
+    assert!(r.reason.unwrap().contains("server stopped"));
+}
+
+// ---- watching printers ----------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn state_changes_are_logged_progress_ticks_are_not() {
+    let rig = Rig::new().await;
+    let p = rig.printer().clone();
+    for (s, pr) in [
+        (PrinterState::Idle, None),
+        (PrinterState::Idle, None),
+        (PrinterState::Printing, Some(0.1)),
+        (PrinterState::Printing, Some(0.2)),
+        (PrinterState::Printing, Some(0.3)),
+        (PrinterState::Paused, Some(0.3)),
+    ] {
+        rig.mgr
+            .observe_status(p.set(s, pr), Ts::now())
+            .await
+            .unwrap();
+    }
+    let logged: Vec<_> = rig
+        .store
+        .events()
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::DeviceStateChanged { status } => Some(status.state),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        logged,
+        vec![
+            PrinterState::Idle,
+            PrinterState::Printing,
+            PrinterState::Paused
+        ]
+    );
+}
+
+#[tokio::test]
+async fn printer_error_fails_the_running_request() {
+    let rig = Rig::new().await;
+    let r = rig.running().await;
+    let mut s = rig.printer().set(PrinterState::Error, None);
+    s.message = Some("nozzle clog".into());
+    rig.mgr.observe_status(s, Ts::now()).await.unwrap();
+    let r = rig.mgr.get(&r.id).await.unwrap();
+    assert_eq!(r.state, Failed);
+    assert!(r.reason.unwrap().contains("nozzle clog"));
+}
+
+#[tokio::test]
+async fn offline_blip_does_not_fail_and_is_flagged_after_the_grace_period() {
+    let rig = Rig::new().await;
+    let p = rig.printer().clone();
+    let r = rig.running().await;
+    let t0 = Ts::now();
+    rig.mgr
+        .observe_status(p.set(PrinterState::Printing, Some(0.4)), t0)
+        .await
+        .unwrap();
+    rig.mgr
+        .observe_status(p.set(PrinterState::Offline, None), t0)
+        .await
+        .unwrap();
+    assert_eq!(state_of(&rig, &r.id).await, Running);
+
+    let grace = rig.config.offline_grace.as_millis() as i64;
+    let a = rig
+        .mgr
+        .device_availability_at(&p.id(), Ts(t0.0 + grace - 1))
+        .await
+        .unwrap();
+    assert!(a.attention.is_none());
+    assert!(!a.available);
+    assert_eq!(a.current.as_ref().map(|c| &c.id), Some(&r.id));
+    let a = rig
+        .mgr
+        .device_availability_at(&p.id(), Ts(t0.0 + grace))
+        .await
+        .unwrap();
+    assert!(a.attention.unwrap().contains("unreachable"));
+    assert_eq!(state_of(&rig, &r.id).await, Running);
+
+    // It comes back still printing, then finishes.
+    rig.mgr
+        .observe_status(
+            p.set(PrinterState::Printing, Some(0.7)),
+            Ts(t0.0 + grace + 1),
+        )
+        .await
+        .unwrap();
+    let a = rig
+        .mgr
+        .device_availability_at(&p.id(), Ts(t0.0 + grace * 10))
+        .await
+        .unwrap();
+    assert!(a.attention.is_none());
+    rig.mgr
+        .observe_status(p.set(PrinterState::Finished, Some(1.0)), Ts::now())
+        .await
+        .unwrap();
+    assert_eq!(state_of(&rig, &r.id).await, Done);
+}
+
+#[tokio::test]
+async fn idle_after_running_is_done_only_near_100_percent() {
+    let rig = Rig::new().await;
+    let p = rig.printer().clone();
+
+    let r = rig.running().await;
+    rig.mgr
+        .observe_status(p.set(PrinterState::Printing, Some(0.99)), Ts::now())
+        .await
+        .unwrap();
+    rig.mgr
+        .observe_status(p.set(PrinterState::Idle, None), Ts::now())
+        .await
+        .unwrap();
+    assert_eq!(state_of(&rig, &r.id).await, Done);
+
+    let r = rig.running().await;
+    rig.mgr
+        .observe_status(p.set(PrinterState::Printing, Some(0.5)), Ts::now())
+        .await
+        .unwrap();
+    rig.mgr
+        .observe_status(p.set(PrinterState::Idle, None), Ts::now())
+        .await
+        .unwrap();
+    let r = rig.mgr.get(&r.id).await.unwrap();
+    assert_eq!(r.state, Failed);
+    assert!(r.reason.unwrap().contains("50%"));
+}
+
+#[tokio::test]
+async fn stale_idle_right_after_start_is_ignored_within_start_grace() {
+    let config = crate::PrintConfig {
+        start_grace: Duration::from_secs(90),
+        ..test_config()
+    };
+    let rig = Rig::with(config, 1).await;
+    let p = rig.printer().clone();
+    let r = rig.running().await;
+    // The printer still reports its old state.
+    rig.mgr
+        .observe_status(p.set(PrinterState::Idle, None), r.updated)
+        .await
+        .unwrap();
+    assert_eq!(state_of(&rig, &r.id).await, Running);
+    // After the grace period the same report settles it.
+    rig.mgr
+        .observe_status(p.set(PrinterState::Idle, None), Ts(r.updated.0 + 90_000))
+        .await
+        .unwrap();
+    assert_eq!(state_of(&rig, &r.id).await, Failed);
+}
+
+#[tokio::test]
+async fn spawned_watcher_settles_a_running_print() {
+    let rig = Rig::new().await;
+    let p = rig.printer().clone();
+    let spool = rig.spool("PLA", 100.0).await;
+    rig.mgr.load_spool(&spool.id, Some(p.id())).await.unwrap();
+    let r = rig.running().await;
+    // Started: the printer reports the job (with `start_grace` zero, a stale Idle would fail it).
+    p.set(PrinterState::Printing, Some(0.1));
+    let watchers = rig.mgr.spawn_watchers();
+    // Let the supervisor pick the printer up, then finish the job.
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    p.set(PrinterState::Printing, Some(0.5));
+    p.set(PrinterState::Finished, Some(1.0));
+    let mut ok = false;
+    for _ in 0..100 {
+        if state_of(&rig, &r.id).await == Done {
+            ok = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    drop(watchers);
+    assert!(ok, "the watcher did not settle the request");
+    let used: Vec<_> = rig
+        .store
+        .events()
+        .into_iter()
+        .filter(|e| matches!(e, Event::FilamentUsed { .. }))
+        .collect();
+    assert_eq!(used.len(), 1);
+}
+
+// ---- filament -------------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn filament_deduction_never_goes_below_zero() {
+    let rig = Rig::new().await;
+    let p = rig.printer().clone();
+    let spool = rig.spool("PLA", 20.0).await; // less than the 42.5 g print
+    rig.mgr.load_spool(&spool.id, Some(p.id())).await.unwrap();
+    rig.running().await;
+    rig.mgr
+        .observe_status(p.set(PrinterState::Finished, Some(1.0)), Ts::now())
+        .await
+        .unwrap();
+    assert_eq!(rig.mgr.spools().await.unwrap()[0].remaining_g, 0.0);
+    assert!(rig.store.events().iter().any(|e| matches!(
+        e,
+        Event::FilamentUsed { grams, request_id: Some(_), .. } if *grams == 42.5
+    )));
+}
+
+#[tokio::test]
+async fn one_spool_per_printer_and_one_printer_per_spool() {
+    let rig = Rig::with(test_config(), 2).await;
+    let (p0, p1) = (rig.printers[0].id(), rig.printers[1].id());
+    let a = rig.spool("PLA", 1000.0).await;
+    let b = rig.spool("PLA", 1000.0).await;
+
+    rig.mgr.load_spool(&a.id, Some(p0.clone())).await.unwrap();
+    rig.mgr.load_spool(&b.id, Some(p0.clone())).await.unwrap();
+    let loaded_in = |rig: &Rig| {
+        let st = rig.mgr.lock_state();
+        (
+            st.spools[&a.id].loaded_in.clone(),
+            st.spools[&b.id].loaded_in.clone(),
+        )
+    };
+    assert_eq!(loaded_in(&rig), (None, Some(p0.clone())));
+
+    // Moving a spool to another printer takes it out of the first.
+    rig.mgr.load_spool(&b.id, Some(p1.clone())).await.unwrap();
+    assert_eq!(loaded_in(&rig), (None, Some(p1.clone())));
+    rig.mgr.load_spool(&b.id, None).await.unwrap();
+    assert_eq!(loaded_in(&rig), (None, None));
+
+    not_found(rig.mgr.load_spool(&SpoolId::new(), Some(p0.clone())).await);
+    not_found(rig.mgr.load_spool(&a.id, Some(DeviceId::new())).await);
+    not_found(rig.mgr.remove_spool(&SpoolId::new()).await);
+
+    let avail = rig.mgr.device_availability(&p1).await.unwrap();
+    assert!(avail.available && avail.loaded_spool.is_none());
+}
+
+#[tokio::test]
+async fn spools_cannot_change_under_a_running_print() {
+    let rig = Rig::new().await;
+    let p = rig.printer().id();
+    let a = rig.spool("PLA", 1000.0).await;
+    let b = rig.spool("PLA", 1000.0).await;
+    rig.mgr.load_spool(&a.id, Some(p.clone())).await.unwrap();
+    rig.running().await;
+    refused(rig.mgr.load_spool(&b.id, Some(p.clone())).await);
+    refused(rig.mgr.load_spool(&a.id, None).await);
+    refused(rig.mgr.remove_spool(&a.id).await);
+    rig.mgr.remove_spool(&b.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn add_spool_validates_input() {
+    let rig = Rig::new().await;
+    use physical_types::api::v1::AddSpool;
+    let base = AddSpool {
+        material: "PLA".into(),
+        color: "red".into(),
+        brand: None,
+        diameter_mm: None,
+        initial_g: 1000.0,
+    };
+    refused(
+        rig.mgr
+            .add_spool(AddSpool {
+                material: " ".into(),
+                ..base.clone()
+            })
+            .await,
+    );
+    refused(
+        rig.mgr
+            .add_spool(AddSpool {
+                initial_g: 0.0,
+                ..base.clone()
+            })
+            .await,
+    );
+    let s = rig.mgr.add_spool(base).await.unwrap();
+    assert_eq!((s.diameter_mm, s.remaining_g), (1.75, 1000.0));
+}
+
+#[tokio::test]
+async fn availability_reports_next_and_queued() {
+    let rig = Rig::new().await;
+    let p = rig.printer().id();
+    let a = rig.file_approved().await;
+    rig.file_approved().await;
+    let av = rig.mgr.device_availability(&p).await.unwrap();
+    assert!(av.available);
+    assert_eq!(av.queued, 2);
+    assert_eq!(av.next.map(|r| r.id), Some(a.id));
+    assert_eq!(rig.mgr.waiting_count(), 2);
+    not_found(rig.mgr.device_availability(&DeviceId::new()).await);
+}

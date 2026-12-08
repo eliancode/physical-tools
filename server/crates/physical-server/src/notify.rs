@@ -1,0 +1,418 @@
+//! Calling the agent back when a print ends.
+//!
+//! `start_print` registers the thread the agent runs in. When the request ends, this sends that thread one message
+//! through T3 Code's own CLI (`t3 thread send <thread> <message>`): an idle thread starts a turn with it, a busy
+//! thread gets it as its next turn. Nothing is interrupted.
+//!
+//! The watches live in a small JSON file next to the event log, so a restart of the server (or of T3 Code, which has
+//! to be running to take the message) loses nothing: a print that ended in the meantime is found on the next
+//! pass, and a message that could not be delivered is retried every [`TICK`] for a day.
+
+use async_trait::async_trait;
+use physical_printing::PrintService;
+use physical_store::EventStore;
+use physical_tools::PrintCallbacks;
+use physical_types::event::{Actor, Event};
+use physical_types::printing::{PrintRequest, PrintRequestState};
+use physical_types::{PrintRequestId, StreamId};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::broadcast::error::RecvError;
+use tracing::{info, warn};
+
+/// How often undelivered messages are retried and unseen endings are looked for.
+const TICK: Duration = Duration::from_secs(30);
+/// Delivery attempts before a message is given up on (one day of ticks).
+const MAX_ATTEMPTS: u32 = 2880;
+/// How long one `t3 thread send` may take. The CLI starts the desktop app's bundled runtime each time.
+const SEND_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// How a message reaches a thread. A trait so the tests do not need T3 Code.
+#[async_trait]
+pub trait ThreadSender: Send + Sync {
+    async fn send(&self, thread_id: &str, message: &str) -> Result<(), String>;
+}
+
+/// `t3 thread send <thread> <message>`, with the CLI the T3 Code desktop app writes (`~/.t3/bin/t3`).
+pub struct T3Cli {
+    pub path: PathBuf,
+}
+
+#[async_trait]
+impl ThreadSender for T3Cli {
+    async fn send(&self, thread_id: &str, message: &str) -> Result<(), String> {
+        let run = tokio::process::Command::new(&self.path)
+            .args(["thread", "send", thread_id, message])
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output();
+        let out = tokio::time::timeout(SEND_TIMEOUT, run)
+            .await
+            .map_err(|_| format!("`t3 thread send` took longer than {SEND_TIMEOUT:?}"))?
+            .map_err(|e| format!("could not run {}: {e}", self.path.display()))?;
+        if out.status.success() {
+            return Ok(());
+        }
+        let err = String::from_utf8_lossy(&out.stderr);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let text = if err.trim().is_empty() { stdout } else { err };
+        Err(format!(
+            "`t3 thread send` failed with {}: {}",
+            out.status,
+            text.trim().chars().take(300).collect::<String>()
+        ))
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+struct Watch {
+    thread_id: String,
+    /// Set once the print has ended; from then on the message is only waiting to be delivered.
+    #[serde(default)]
+    message: Option<String>,
+    #[serde(default)]
+    attempts: u32,
+}
+
+pub struct Notifier {
+    path: PathBuf,
+    cli_path: Option<PathBuf>,
+    sender: Arc<dyn ThreadSender>,
+    printing: Arc<dyn PrintService>,
+    watches: Mutex<BTreeMap<String, Watch>>,
+}
+
+impl Notifier {
+    /// Load the watches left in `path` by an earlier run. `cli_path` is only used to refuse a callback early when
+    /// T3's CLI is missing (`None` skips that check, as in tests).
+    pub fn open(
+        path: PathBuf,
+        cli_path: Option<PathBuf>,
+        sender: Arc<dyn ThreadSender>,
+        printing: Arc<dyn PrintService>,
+    ) -> Arc<Self> {
+        let watches = std::fs::read(&path)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        Arc::new(Self {
+            path,
+            cli_path,
+            sender,
+            printing,
+            watches: Mutex::new(watches),
+        })
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Watch>> {
+        self.watches.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn save(&self, watches: &BTreeMap<String, Watch>) {
+        let write = || -> std::io::Result<()> {
+            let tmp = self.path.with_extension("json.tmp");
+            std::fs::write(&tmp, serde_json::to_vec_pretty(watches)?)?;
+            std::fs::rename(&tmp, &self.path)
+        };
+        if let Err(e) = write() {
+            warn!(path = %self.path.display(), "saving print callbacks failed: {e}");
+        }
+    }
+
+    /// Run until the process exits: listen to the event feed, and every [`TICK`] look again.
+    pub fn spawn(self: &Arc<Self>, events: Arc<dyn EventStore>) {
+        let me = self.clone();
+        let mut rx = events.subscribe();
+        tokio::spawn(async move {
+            me.pass(None).await;
+            let mut tick = tokio::time::interval(TICK);
+            tick.tick().await;
+            loop {
+                tokio::select! {
+                    msg = rx.recv() => match msg {
+                        Ok(row) => {
+                            if let Event::PrintRequestMoved { request_id, to, by, .. } = row.event
+                                && matches!(row.stream, StreamId::PrintRequest(_))
+                                && to.is_terminal()
+                            {
+                                me.pass(Some((request_id, to, by))).await;
+                            }
+                        }
+                        // Events were missed: look at every watched request.
+                        Err(RecvError::Lagged(_)) => me.pass(None).await,
+                        Err(RecvError::Closed) => return,
+                    },
+                    _ = tick.tick() => me.pass(None).await,
+                }
+            }
+        });
+    }
+
+    /// One look: note the watched requests that ended, then deliver what is waiting. `ended` is the ending the
+    /// event feed just reported, which also says who caused it.
+    async fn pass(&self, ended: Option<(PrintRequestId, PrintRequestState, Actor)>) {
+        if let Some((id, to, by)) = &ended
+            && *to == PrintRequestState::Cancelled
+            && *by == Actor::Agent
+        {
+            // The agent stopped it through `cancel_print` and knows already.
+            let mut w = self.lock();
+            if w.remove(id.as_str()).is_some() {
+                self.save(&w);
+            }
+        }
+        let open: Vec<String> = self
+            .lock()
+            .iter()
+            .filter(|(_, w)| w.message.is_none())
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in open {
+            match self.printing.get(&PrintRequestId::from(id.as_str())).await {
+                Ok(req) if req.state.is_terminal() => {
+                    let message = ended_message(&req);
+                    let mut w = self.lock();
+                    if let Some(watch) = w.get_mut(&id) {
+                        watch.message = Some(message);
+                    }
+                    self.save(&w);
+                }
+                Ok(_) => {}
+                Err(physical_printing::PrintError::NotFound(_)) => {
+                    let mut w = self.lock();
+                    w.remove(&id);
+                    self.save(&w);
+                }
+                Err(e) => warn!(request = %id, "reading a watched print request failed: {e}"),
+            }
+        }
+        self.deliver().await;
+    }
+
+    async fn deliver(&self) {
+        let due: Vec<(String, Watch)> = self
+            .lock()
+            .iter()
+            .filter(|(_, w)| w.message.is_some())
+            .map(|(id, w)| (id.clone(), w.clone()))
+            .collect();
+        for (id, watch) in due {
+            let message = watch.message.clone().unwrap_or_default();
+            match self.sender.send(&watch.thread_id, &message).await {
+                Ok(()) => {
+                    info!(request = %id, thread = %watch.thread_id, "told the agent its print ended");
+                    let mut w = self.lock();
+                    w.remove(&id);
+                    self.save(&w);
+                }
+                Err(e) => {
+                    let mut w = self.lock();
+                    if let Some(entry) = w.get_mut(&id) {
+                        entry.attempts += 1;
+                        if entry.attempts >= MAX_ATTEMPTS {
+                            warn!(request = %id, "giving up telling the agent: {e}");
+                            w.remove(&id);
+                        } else {
+                            warn!(request = %id, attempt = entry.attempts, "telling the agent failed, will retry: {e}");
+                        }
+                    }
+                    self.save(&w);
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn snapshot(&self) -> BTreeMap<String, Watch> {
+        self.lock().clone()
+    }
+}
+
+impl PrintCallbacks for Notifier {
+    fn register(&self, request_id: &PrintRequestId, thread_id: &str) -> Result<(), String> {
+        if let Some(cli) = &self.cli_path
+            && !cli.exists()
+        {
+            return Err(format!(
+                "T3 Code's command line ({}) is not there, so the server cannot message a thread",
+                cli.display()
+            ));
+        }
+        let mut w = self.lock();
+        w.insert(
+            request_id.as_str().to_string(),
+            Watch {
+                thread_id: thread_id.to_string(),
+                ..Watch::default()
+            },
+        );
+        self.save(&w);
+        Ok(())
+    }
+}
+
+/// What the agent reads. It says plainly that it is automatic and what the server can and cannot know.
+fn ended_message(req: &PrintRequest) -> String {
+    let what = format!(
+        "\"{}\" (request {}, printer {})",
+        req.title, req.id, req.device_id
+    );
+    let body = match req.state {
+        PrintRequestState::Done => format!(
+            "The print {what} finished. The printer reported the job done and about {:.0} g of filament was \
+             deducted from the loaded spool. The server cannot see the part: ask the person whether it came out \
+             as expected.",
+            req.summary.weight_g
+        ),
+        PrintRequestState::Failed => format!(
+            "The print {what} FAILED: {}",
+            req.reason.as_deref().unwrap_or("no reason was recorded")
+        ),
+        PrintRequestState::Cancelled => format!(
+            "The print {what} was stopped before it finished{}.",
+            req.reason
+                .as_deref()
+                .map(|r| format!(": {r}"))
+                .unwrap_or_default()
+        ),
+        other => format!("The print {what} ended as {other:?}."),
+    };
+    format!(
+        "[Automatic message from the physical server, not from the person] {body} Tell the person, and record \
+         the outcome in the part's log."
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use physical_api::fakes::FakePrinting;
+    use physical_types::{BlobRef, DeviceId};
+
+    #[derive(Default)]
+    struct Recorder {
+        sent: Mutex<Vec<(String, String)>>,
+        fail: Mutex<bool>,
+    }
+    #[async_trait]
+    impl ThreadSender for Recorder {
+        async fn send(&self, thread_id: &str, message: &str) -> Result<(), String> {
+            if *self.fail.lock().unwrap() {
+                return Err("T3 Code is not running".into());
+            }
+            self.sent
+                .lock()
+                .unwrap()
+                .push((thread_id.into(), message.into()));
+            Ok(())
+        }
+    }
+
+    fn setup() -> (
+        Arc<Notifier>,
+        Arc<Recorder>,
+        Arc<FakePrinting>,
+        tempfile::TempDir,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let rec = Arc::new(Recorder::default());
+        let printing = Arc::new(FakePrinting::default());
+        let n = Notifier::open(
+            dir.path().join("cb.json"),
+            None,
+            rec.clone(),
+            printing.clone(),
+        );
+        (n, rec, printing, dir)
+    }
+
+    fn running(printing: &FakePrinting) -> PrintRequestId {
+        let blob = BlobRef {
+            sha256: "a".repeat(64),
+            size: 1,
+            name: None,
+            media_type: None,
+        };
+        printing
+            .seed_request(&DeviceId::from("cc2"), "Bracket", blob)
+            .id
+    }
+
+    #[tokio::test]
+    async fn a_request_still_running_sends_nothing() {
+        let (n, rec, printing, _d) = setup();
+        let id = running(&printing);
+        n.register(&id, "thread-1").unwrap();
+        n.pass(None).await;
+        assert!(rec.sent.lock().unwrap().is_empty());
+        assert_eq!(n.snapshot().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_ended_print_sends_one_message_and_the_watch_goes() {
+        let (n, rec, printing, _d) = setup();
+        let id = running(&printing);
+        n.register(&id, "thread-1").unwrap();
+        printing.cancel(&id, Actor::Person).await.unwrap();
+        n.pass(Some((
+            id.clone(),
+            PrintRequestState::Cancelled,
+            Actor::Person,
+        )))
+        .await;
+        n.pass(None).await;
+        let sent = rec.sent.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0].0, "thread-1");
+        assert!(sent[0].1.contains("Bracket") && sent[0].1.contains("stopped"));
+        assert!(n.snapshot().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_print_the_agent_cancelled_itself_sends_nothing() {
+        let (n, rec, printing, _d) = setup();
+        let id = running(&printing);
+        n.register(&id, "thread-1").unwrap();
+        printing.cancel(&id, Actor::Agent).await.unwrap();
+        n.pass(Some((id, PrintRequestState::Cancelled, Actor::Agent)))
+            .await;
+        assert!(rec.sent.lock().unwrap().is_empty());
+        assert!(n.snapshot().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_undelivered_message_is_kept_and_retried_also_after_a_restart() {
+        let (n, rec, printing, dir) = setup();
+        let id = running(&printing);
+        n.register(&id, "thread-1").unwrap();
+        printing.cancel(&id, Actor::Person).await.unwrap();
+        *rec.fail.lock().unwrap() = true;
+        n.pass(None).await;
+        assert!(rec.sent.lock().unwrap().is_empty());
+        let kept = n.snapshot();
+        assert_eq!(kept[id.as_str()].attempts, 1);
+
+        // A new server process reads the file and delivers once T3 Code is back.
+        *rec.fail.lock().unwrap() = false;
+        let again = Notifier::open(dir.path().join("cb.json"), None, rec.clone(), printing);
+        again.pass(None).await;
+        assert_eq!(rec.sent.lock().unwrap().len(), 1);
+        assert!(again.snapshot().is_empty());
+    }
+
+    #[test]
+    fn registering_is_refused_when_the_t3_cli_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let n = Notifier::open(
+            dir.path().join("cb.json"),
+            Some(dir.path().join("no-such-t3")),
+            Arc::new(Recorder::default()),
+            Arc::new(FakePrinting::default()),
+        );
+        let err = n.register(&PrintRequestId::new(), "thread-1").unwrap_err();
+        assert!(err.contains("not there"), "{err}");
+    }
+}

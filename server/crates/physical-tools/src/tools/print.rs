@@ -1,0 +1,613 @@
+//! Print tools: see the queue, and file a print request for a person to review.
+//!
+//! Filing a request is the agent's usual end of the road: the request waits for a person to approve it. Starting
+//! a print is a different tool (`start_print`, in `manage.rs`), which needs its own capability.
+
+use super::{
+    ToolDeps, blob_view, failed, is_sha256, parse_input, stringify_map, viewer, viewer_meta,
+};
+use crate::workspace;
+use crate::{Tool, ToolContext, ToolError};
+use async_trait::async_trait;
+use bytes::Bytes;
+use physical_device::DeviceLookup;
+use physical_printing::{NewPrintRequest, PrintError, PrintService};
+use physical_store::BlobStore;
+use physical_types::permissions::Capability;
+use physical_types::printing::{PrintRequest, PrintRequestState};
+use physical_types::{BlobRef, DeviceId, PrintRequestId, SpoolId};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+const MAX_TITLE: usize = 120;
+const MAX_NOTE: usize = 4000;
+
+/// What the agent sees of a request: the facts, not the blob plumbing.
+fn request_view(r: &PrintRequest) -> Value {
+    json!({
+        "request_id": r.id,
+        "title": r.title,
+        "state": r.state,
+        "device_id": r.device_id,
+        "material": r.summary.material,
+        "weight_g": r.summary.weight_g,
+        "time_s": r.summary.time_s,
+        "layers": r.summary.layers,
+        "reason": r.reason,
+    })
+}
+
+fn state_hint(s: PrintRequestState) -> &'static str {
+    use PrintRequestState::*;
+    match s {
+        Drafted => "still being assembled",
+        AwaitingReview => "waiting for a person to review it",
+        Approved => {
+            "approved by a person; it is in the queue waiting for a person to start it at the printer"
+        }
+        Armed => "a person started it; it is being sent to the printer",
+        Running => "printing now",
+        Done => "finished printing",
+        Failed => "the print failed",
+        Declined => {
+            "a person declined it; see the reason and do not refile the same thing unchanged"
+        }
+        Cancelled => "cancelled",
+        Expired => "nobody answered in time",
+    }
+}
+
+pub struct QueueStatus {
+    printing: Arc<dyn PrintService>,
+}
+
+impl QueueStatus {
+    pub(super) fn new(deps: &ToolDeps) -> Self {
+        Self {
+            printing: deps.printing.clone(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct QueueInput {
+    request_id: Option<String>,
+}
+
+#[async_trait]
+impl Tool for QueueStatus {
+    fn name(&self) -> &str {
+        "queue_status"
+    }
+    fn description(&self) -> &str {
+        "Show the shared print queue. Read-only. Returns `queue` (requests approved for printing, in the order \
+         they will print), `awaiting_review` (requests still waiting for a person to look at them). Pass a \
+         `request_id` (from `file_print_request`) to also get that one request's current `state` and what it \
+         means. States: awaiting_review, approved, armed, running, done, failed, declined (a person said no; \
+         read the `reason`), cancelled, expired. Use it to check what happened to something you asked for, or to \
+         see how busy the printers are before filing another request. To act on a request, use \
+         `withdraw_print_request`, `reorder_queue`, `start_print` or `cancel_print`."
+    }
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "request_id": {
+                    "type": "string",
+                    "description": "Optional: the `request_id` that `file_print_request` returned, to see that request's state."
+                }
+            },
+            "additionalProperties": false
+        })
+    }
+    fn capability(&self) -> Capability {
+        Capability::ReadDevices
+    }
+    fn annotations(&self) -> Option<Value> {
+        Some(json!({"readOnlyHint": true}))
+    }
+    async fn call(&self, _ctx: &ToolContext, input: Value) -> Result<Value, ToolError> {
+        let input: QueueInput = parse_input(self.name(), input)?;
+        let view = self
+            .printing
+            .queue()
+            .await
+            .map_err(|e| failed("Could not read the queue", e))?;
+
+        let mut out = json!({
+            "queue": view.queue.iter().enumerate().map(|(i, r)| {
+                let mut v = request_view(r);
+                v["position"] = json!(i + 1);
+                v
+            }).collect::<Vec<_>>(),
+            "awaiting_review": view.awaiting_review.iter().map(request_view).collect::<Vec<_>>(),
+        });
+        if let Some(id) = input.request_id.filter(|s| !s.trim().is_empty()) {
+            let id = PrintRequestId::from(id.trim());
+            let r = self.printing.get(&id).await.map_err(|e| match e {
+                PrintError::NotFound(_) => ToolError::InvalidInput(format!(
+                    "There is no print request `{id}`. Use the `request_id` that `file_print_request` returned."
+                )),
+                other => failed("Could not read the request", other),
+            })?;
+            let mut v = request_view(&r);
+            v["meaning"] = json!(state_hint(r.state));
+            out["request"] = v;
+        }
+        Ok(out)
+    }
+}
+
+pub struct FilePrintRequest {
+    printing: Arc<dyn PrintService>,
+    blobs: Arc<dyn BlobStore>,
+    devices: Arc<dyn DeviceLookup>,
+}
+
+impl FilePrintRequest {
+    pub(super) fn new(deps: &ToolDeps) -> Self {
+        Self {
+            printing: deps.printing.clone(),
+            blobs: deps.blobs.clone(),
+            devices: deps.devices.clone(),
+        }
+    }
+
+    async fn blob_from_sha(
+        &self,
+        sha: &str,
+        name: String,
+        media_type: &str,
+    ) -> Result<BlobRef, ToolError> {
+        let sha = sha.trim().to_ascii_lowercase();
+        if !is_sha256(&sha) {
+            return Err(ToolError::InvalidInput(format!(
+                "`{sha}` is not a SHA-256 (64 hex characters). Use the `gcode.sha256` from `slice_model`."
+            )));
+        }
+        let data = self.blobs.get(&sha).await.map_err(|_| {
+            ToolError::InvalidInput(format!(
+                "No stored file has the SHA-256 `{sha}`. Use the value `slice_model` returned, or give \
+                 `gcode_path` instead."
+            ))
+        })?;
+        Ok(BlobRef {
+            sha256: sha,
+            size: data.len() as u64,
+            name: Some(name),
+            media_type: Some(media_type.to_string()),
+        })
+    }
+
+    async fn blob_from_path(
+        &self,
+        ctx: &ToolContext,
+        path: &str,
+        media_type: &str,
+    ) -> Result<BlobRef, ToolError> {
+        let resolved = workspace::resolve_existing(&ctx.roots, path).await?;
+        let data = workspace::read_file(&resolved).await?;
+        let name = resolved
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("file")
+            .to_string();
+        self.blobs
+            .put(Bytes::from(data), Some(name), Some(media_type.to_string()))
+            .await
+            .map_err(|e| failed("Could not store the file", e))
+    }
+}
+
+#[derive(Deserialize)]
+struct FileInput {
+    device_id: String,
+    title: String,
+    note: String,
+    material: String,
+    preset_family: String,
+    gcode_sha256: Option<String>,
+    gcode_path: Option<String>,
+    model_sha256: Option<String>,
+    model_path: Option<String>,
+    #[serde(default)]
+    settings: BTreeMap<String, Value>,
+    spool_id: Option<String>,
+}
+
+/// `1 h 5 min`, or `12 min` under an hour.
+fn print_time(seconds: u32) -> String {
+    let (h, m) = (seconds / 3600, (seconds % 3600) / 60);
+    if h > 0 {
+        format!("{h} h {m} min")
+    } else {
+        format!("{m} min")
+    }
+}
+
+fn slug(title: &str) -> String {
+    let s: String = title
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let s = s
+        .split('-')
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    if s.is_empty() {
+        "print".into()
+    } else {
+        s.chars().take(60).collect()
+    }
+}
+
+#[async_trait]
+impl Tool for FilePrintRequest {
+    fn name(&self) -> &str {
+        "file_print_request"
+    }
+    fn description(&self) -> &str {
+        "Ask a person to print something. This FILES A REQUEST; it does not print. After you call it the \
+         request waits in `awaiting_review`: a person looks at the 3D viewer and the numbers (weight, time, \
+         temperatures, the G-code checks), and approves or declines it. Approving does not start the print; a \
+         person starts it at the printer after checking the bed is clear and the right filament is loaded. \
+         Before calling this, slice the model with \
+         `slice_model` and use its result. Give: `device_id` (from `list_devices`), a short `title`, a \
+         `note` that tells the person what the print is for and anything they should know or check (for \
+         example 'test fit of the bracket, PETG spool must be loaded'), `material`, `preset_family`, and the \
+         sliced file as exactly one of `gcode_sha256` (from `slice_model`) or `gcode_path` (the absolute path \
+         of the .gcode file in your project). Optionally add `model_sha256` or `model_path` (absolute path) so \
+         the person gets a 3D preview of the model, `settings` (the key slicer settings you chose, as name to \
+         value, shown to the person) and `spool_id` (from `list_filament`) for the spool you expect. The server \
+         reads the G-code itself and refuses to file a request whose file fails its safety checks; the error \
+         says what to fix. File one request per distinct print; do not file duplicates. The result has the \
+         `request_id`, a `summary`, the `checks` and a `viewer`. After filing, stop and tell the person the \
+         request is ready to review (give the request id and what to check). Call `start_print` only when the \
+         person asks you to print it."
+    }
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "required": ["device_id", "title", "note", "material", "preset_family"],
+            "properties": {
+                "device_id": {"type": "string", "description": "The printer's id from `list_devices`."},
+                "title": {"type": "string", "description": "Short name of the print, shown in the review list. At most 120 characters."},
+                "note": {"type": "string", "description": "What the print is for and what the person should know or check. Plain sentences."},
+                "material": {"type": "string", "description": "Filament material the G-code was sliced for, e.g. `PLA`."},
+                "preset_family": {"type": "string", "description": "Slicer preset family used, e.g. `elegoo-cc2`."},
+                "gcode_sha256": {"type": "string", "description": "SHA-256 of the sliced G-code, from the `slice_model` result. Give this OR `gcode_path`."},
+                "gcode_path": {"type": "string", "description": "Absolute path to a .gcode file in your project, e.g. `/home/me/Repos/bracket/bracket.gcode`. Give this OR `gcode_sha256`."},
+                "model_sha256": {"type": "string", "description": "Optional: SHA-256 of the model, from `slice_model`, for the 3D preview."},
+                "model_path": {"type": "string", "description": "Optional: absolute path to the STL or 3MF file in your project, for the 3D preview. Use instead of `model_sha256`."},
+                "settings": {
+                    "type": "object",
+                    "description": "Optional: the key slicer settings you chose, as name to value (quality, supports, infill...). Shown to the person.",
+                    "additionalProperties": {"type": ["string", "number", "boolean"]}
+                },
+                "spool_id": {"type": "string", "description": "Optional: id of the filament spool you expect, from `list_filament`."}
+            }
+        })
+    }
+    fn capability(&self) -> Capability {
+        Capability::RequestPrint
+    }
+    fn meta(&self) -> Option<Value> {
+        Some(viewer_meta())
+    }
+    async fn call(&self, ctx: &ToolContext, input: Value) -> Result<Value, ToolError> {
+        let input: FileInput = parse_input(self.name(), input)?;
+
+        let title = input.title.trim().to_string();
+        let note = input.note.trim().to_string();
+        if title.is_empty() || title.chars().count() > MAX_TITLE {
+            return Err(ToolError::InvalidInput(format!(
+                "`title` must be 1 to {MAX_TITLE} characters."
+            )));
+        }
+        if note.is_empty() || note.chars().count() > MAX_NOTE {
+            return Err(ToolError::InvalidInput(format!(
+                "`note` must say what the print is for (1 to {MAX_NOTE} characters)."
+            )));
+        }
+        let device_id = DeviceId::from(input.device_id.trim());
+        let Some(device) = self.devices.get(&device_id) else {
+            let known: Vec<String> = self
+                .devices
+                .list()
+                .iter()
+                .map(|d| d.info().id.to_string())
+                .collect();
+            return Err(ToolError::InvalidInput(format!(
+                "There is no printer with id `{device_id}`. Known printers: {}. Call `list_devices`.",
+                if known.is_empty() {
+                    "none".into()
+                } else {
+                    known.join(", ")
+                }
+            )));
+        };
+        let profile = device.profile().clone();
+        let printer_name = device.info().name.clone();
+
+        let name = format!("{}.gcode", slug(&title));
+        let gcode = match (&input.gcode_sha256, &input.gcode_path) {
+            (Some(sha), None) => self.blob_from_sha(sha, name, "text/x.gcode").await?,
+            (None, Some(path)) => self.blob_from_path(ctx, path, "text/x.gcode").await?,
+            _ => {
+                return Err(ToolError::InvalidInput(
+                    "Give the sliced file as exactly one of `gcode_sha256` or `gcode_path`.".into(),
+                ));
+            }
+        };
+        let model = match (&input.model_sha256, &input.model_path) {
+            (Some(sha), None) => Some(
+                self.blob_from_sha(sha, format!("{}.stl", slug(&title)), "model/stl")
+                    .await?,
+            ),
+            (None, Some(path)) => {
+                let media = if path.to_ascii_lowercase().ends_with(".3mf") {
+                    "model/3mf"
+                } else {
+                    "model/stl"
+                };
+                Some(self.blob_from_path(ctx, path, media).await?)
+            }
+            (None, None) => None,
+            _ => {
+                return Err(ToolError::InvalidInput(
+                    "Give the model as at most one of `model_sha256` or `model_path`.".into(),
+                ));
+            }
+        };
+        let settings = stringify_map("settings", input.settings)?;
+
+        let req = self
+            .printing
+            .file_request(NewPrintRequest {
+                device_id,
+                title,
+                note,
+                model,
+                gcode: gcode.clone(),
+                material: input.material.trim().to_string(),
+                preset_family: input.preset_family.trim().to_string(),
+                settings,
+                spool_id: input.spool_id.filter(|s| !s.trim().is_empty()).map(|s| SpoolId::from(s.trim())),
+            })
+            .await
+            .map_err(|e| match e {
+                PrintError::Refused(why) => ToolError::Failed(format!(
+                    "The request was refused and NOT filed: {why}. Fix the problem (re-slice or change the \
+                     settings if the G-code is at fault) and file again."
+                )),
+                PrintError::NotFound(what) => ToolError::InvalidInput(format!("Not found: {what}.")),
+                PrintError::Other(msg) => ToolError::Failed(format!("Could not file the request: {msg}")),
+            })?;
+
+        // The G-code checks the person sees. The server's own analysis, run again on the stored file so the \
+        // result shows the checks in full (the request keeps only its summary).
+        let bytes = self
+            .blobs
+            .get(&req.gcode.sha256)
+            .await
+            .map_err(|e| failed("Could not read the filed G-code back", e))?;
+        let report = physical_gcode::analyze(
+            &String::from_utf8_lossy(&bytes),
+            &profile,
+            &req.summary.material,
+        );
+        let checks: Vec<Value> = report
+            .checks
+            .iter()
+            .map(|c| json!({"name": c.name, "ok": c.ok, "detail": c.detail}))
+            .collect();
+
+        Ok(json!({
+            "ok": true,
+            "request_id": req.id,
+            "state": req.state,
+            "title": req.title,
+            "device_id": req.device_id,
+            "gcode": blob_view(&req.gcode),
+            "summary": {
+                "weight_g": round2(req.summary.weight_g as f64),
+                "print_time": print_time(req.summary.time_s),
+                "material": req.summary.material,
+                "preset": req.summary.preset_family,
+                "layer_height_mm": round2(report.layer_height_mm as f64),
+                "printer": printer_name,
+                "request_id": req.id,
+                "state": req.state,
+            },
+            "settings": req.summary.settings,
+            "checks": checks,
+            "viewer": viewer("gcode", &req.gcode.sha256),
+            "message": "The print request is filed and waiting for a person to review it. Nothing has been \
+                        printed. Tell the person the request id, what the viewer shows and what to check, and \
+                        stop there. Call `start_print` only if the person asks you to print it. Use \
+                        `queue_status` with this `request_id` later to see what happened to it.",
+        }))
+    }
+}
+
+/// Two decimals, for numbers a person reads in the summary.
+fn round2(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::*;
+    use physical_types::permissions::PermissionMode;
+
+    fn tools(f: &Fixture) -> (FilePrintRequest, QueueStatus) {
+        (
+            FilePrintRequest::new(&f.deps()),
+            QueueStatus::new(&f.deps()),
+        )
+    }
+
+    fn base(f: &Fixture) -> Value {
+        json!({"device_id": "dev_one", "title": "Bracket v2", "note": "Test fit; PETG please",
+               "material": "PETG", "preset_family": "elegoo-cc2",
+               "gcode_path": f.workspace.join("part.gcode").display().to_string(),
+               "model_path": f.workspace.join("part.stl").display().to_string(),
+               "settings": {"quality": "standard", "infill": 20}})
+    }
+
+    #[tokio::test]
+    async fn files_a_request_that_waits_for_a_person() {
+        let f = Fixture::new();
+        let (file, queue) = tools(&f);
+        let ctx = f.ctx(PermissionMode::Plan);
+        let out = file.call(&ctx, base(&f)).await.unwrap();
+        assert_eq!(out["state"], "awaiting_review");
+        assert!(
+            out["message"]
+                .as_str()
+                .unwrap()
+                .contains("Nothing has been printed")
+        );
+        assert!(out["message"].as_str().unwrap().contains("start_print"));
+        let sha = out["gcode"]["sha256"].as_str().unwrap();
+        assert_eq!(out["viewer"], viewer("gcode", sha));
+        assert_eq!(out["summary"]["printer"], "Printer dev_one");
+        assert_eq!(out["summary"]["preset"], "elegoo-cc2");
+        assert_eq!(out["summary"]["print_time"], "1 h 0 min");
+        assert_eq!(out["summary"]["state"], "awaiting_review");
+        assert!(
+            out["checks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|c| c["name"].is_string() && c["ok"].is_boolean())
+        );
+
+        let filed = f.printing.filed.lock().unwrap().clone();
+        assert_eq!(filed.len(), 1);
+        assert_eq!(filed[0].settings["infill"], "20");
+        assert!(filed[0].model.is_some());
+        assert!(f.blobs.exists(&filed[0].gcode.sha256).await.unwrap());
+        assert!(
+            f.printing.called().is_empty(),
+            "filing never calls the person side"
+        );
+
+        let q = queue.call(&ctx, json!({})).await.unwrap();
+        assert_eq!(q["awaiting_review"].as_array().unwrap().len(), 1);
+        assert!(q.get("request").is_none());
+    }
+
+    #[test]
+    fn print_time_reads_in_hours_and_minutes() {
+        assert_eq!(print_time(3600), "1 h 0 min");
+        assert_eq!(print_time(3725), "1 h 2 min");
+        assert_eq!(print_time(720), "12 min");
+    }
+
+    #[tokio::test]
+    async fn queue_status_follows_a_request_by_id_after_it_leaves_the_lists() {
+        let f = Fixture::new();
+        let (file, queue) = tools(&f);
+        let ctx = f.ctx(PermissionMode::Plan);
+        let out = file.call(&ctx, base(&f)).await.unwrap();
+        let id = out["request_id"].as_str().unwrap().to_string();
+        f.printing.set_state(
+            &PrintRequestId::from(id.as_str()),
+            PrintRequestState::Declined,
+        );
+        let q = queue.call(&ctx, json!({"request_id": id})).await.unwrap();
+        assert_eq!(q["request"]["state"], "declined");
+        assert!(q["queue"].as_array().unwrap().is_empty());
+
+        let err = queue
+            .call(&ctx, json!({"request_id": "preq_nope"}))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ToolError::InvalidInput(m) if m.contains("preq_nope")));
+    }
+
+    #[tokio::test]
+    async fn accepts_a_blob_sha_from_slice_model() {
+        let f = Fixture::new();
+        let (file, _) = tools(&f);
+        let blob = f
+            .blobs
+            .put(Bytes::from_static(b"G28\n"), None, None)
+            .await
+            .unwrap();
+        let mut input = base(&f);
+        input.as_object_mut().unwrap().remove("gcode_path");
+        input["gcode_sha256"] = json!(blob.sha256);
+        file.call(&f.ctx(PermissionMode::Plan), input)
+            .await
+            .unwrap();
+        assert_eq!(
+            f.printing.filed.lock().unwrap()[0].gcode.sha256,
+            blob.sha256
+        );
+    }
+
+    #[tokio::test]
+    async fn rejects_bad_inputs_without_filing() {
+        let f = Fixture::new();
+        let (file, _) = tools(&f);
+        let ctx = f.ctx(PermissionMode::Plan);
+        let mut cases = vec![];
+        let mut both = base(&f);
+        both["gcode_sha256"] = json!("a".repeat(64));
+        cases.push(both);
+        let mut neither = base(&f);
+        neither.as_object_mut().unwrap().remove("gcode_path");
+        cases.push(neither);
+        let mut bad_sha = base(&f);
+        bad_sha.as_object_mut().unwrap().remove("gcode_path");
+        bad_sha["gcode_sha256"] = json!("../../etc/passwd");
+        cases.push(bad_sha);
+        let mut missing_sha = base(&f);
+        missing_sha.as_object_mut().unwrap().remove("gcode_path");
+        missing_sha["gcode_sha256"] = json!("b".repeat(64));
+        cases.push(missing_sha);
+        let mut relative = base(&f);
+        relative["gcode_path"] = json!("part.gcode");
+        cases.push(relative);
+        let mut escape = base(&f);
+        escape["gcode_path"] = json!(format!("{}/../part.gcode", f.workspace.display()));
+        cases.push(escape);
+        let mut device = base(&f);
+        device["device_id"] = json!("dev_nope");
+        cases.push(device);
+        let mut note = base(&f);
+        note["note"] = json!("   ");
+        cases.push(note);
+        for c in cases {
+            let err = file.call(&ctx, c.clone()).await.unwrap_err();
+            assert!(matches!(err, ToolError::InvalidInput(_)), "{c}: {err:?}");
+        }
+        assert!(f.printing.filed.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_refused_request_explains_and_is_not_filed() {
+        let f = Fixture::new();
+        let (file, queue) = tools(&f);
+        *f.printing.refuse_with.lock().unwrap() = Some("first layer is in the air".into());
+        let ctx = f.ctx(PermissionMode::Plan);
+        let err = file.call(&ctx, base(&f)).await.unwrap_err();
+        assert!(
+            matches!(err, ToolError::Failed(m) if m.contains("first layer") && m.contains("NOT filed"))
+        );
+        let q = queue.call(&ctx, json!({})).await.unwrap();
+        assert!(q["awaiting_review"].as_array().unwrap().is_empty());
+    }
+}

@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Stop and remove the physical-server user service and its binary.
+# Leaves alone: server.toml, the access-code file, the data directory (events, blobs), the CAD venv, and
+# ~/.claude/settings.json (the ask hook stays; remove it by hand if you no longer want it).
+set -euo pipefail
+
+CONF_BASE="${XDG_CONFIG_HOME:-$HOME/.config}"
+UNIT="physical-server.service"
+UNIT_FILE="$CONF_BASE/systemd/user/$UNIT"
+BIN="$HOME/.local/bin/physical-server"
+
+echo "==> Stop and disable $UNIT"
+if systemctl --user cat "$UNIT" >/dev/null 2>&1; then
+  systemctl --user disable --now "$UNIT" || true
+else
+  echo "    unit not loaded: nothing to stop"
+fi
+
+echo "==> Remove the unit file and reload systemd"
+if [ -e "$UNIT_FILE" ]; then
+  rm -f "$UNIT_FILE"
+  echo "    removed $UNIT_FILE"
+fi
+systemctl --user daemon-reload || true
+systemctl --user reset-failed "$UNIT" 2>/dev/null || true
+
+echo "==> Remove the binary"
+if [ -e "$BIN" ]; then
+  rm -f "$BIN"
+  echo "    removed $BIN"
+else
+  echo "    $BIN not present"
+fi
+
+echo
+echo "Kept (remove by hand if you really want them gone):"
+echo "    $CONF_BASE/physical-tools/server.toml and cc2.access_code"
+echo "    $HOME/.local/share/physical-tools (events, blobs, slicer work)"
+echo "    $HOME/.claude/settings.json and hooks/physical-ask-print.sh (the print ask hook)"
+echo "    the MCP registration: claude mcp remove --scope user physical"

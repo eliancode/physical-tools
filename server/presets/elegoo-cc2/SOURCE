@@ -1,0 +1,3 @@
+Flattened from the Elegoo profiles of SoftFever/OrcaSlicer v2.5.2 (resources/profiles/Elegoo): each preset's `inherits`
+chain is resolved into one self-contained JSON file. These files are data from OrcaSlicer and stay under OrcaSlicer's
+license (AGPL-3.0), not this repository's MIT license; see https://github.com/SoftFever/OrcaSlicer.

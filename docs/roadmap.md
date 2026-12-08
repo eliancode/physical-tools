@@ -1,0 +1,36 @@
+# Roadmap
+
+Direction, not commitment. This is what is missing and what is undecided; priorities can change, and anything here
+can be dropped. If you want to work on something listed, open an issue first so the design can be agreed.
+
+## Not built yet
+
+- **Simulation.** The intent is to offer simulation (structural, thermal, and so on) as tools like the rest, using
+  existing free, ideally open-source engines installed for agents rather than custom solvers. No simulation tools
+  ship today; the `simulate` capability exists but nothing uses it.
+- **A project system.** v1 only has the default layout in the briefing. Open question: should a project-init tool
+  write the project's chosen layout into its docs once, so later agents read it instead of guessing?
+- **More printers.** The Elegoo Centauri Carbon 2 is the only built-in driver. Support is meant to grow gradually,
+  mostly through the [plugin protocol](../server/docs/device-plugin-protocol.md).
+- **Other harnesses.** Approval-on-every-call is verified for Claude Code (including via T3 Code). Codex, Cursor and
+  others enforce permissions differently and need checking. The briefing's delivery to non-Claude providers is also open.
+- **Network access.** Binding to a tailnet address exists in the config but has not been exercised end to end.
+- **A NAS or object store** behind the blob-store interface.
+- **Printer camera as a person-armed "watch the first layer" mode.** It would need a repeated, still
+  person-approved, camera call. Undecided.
+
+## Needs verification on hardware
+
+- Pause, resume and stop on a real Centauri Carbon 2 (upload, start and a complete print have been checked).
+- Whether the CC2 driver's wire format for resume (method 1023) is right; it comes from protocol notes only.
+
+## Open design questions
+
+- **Is the event log still the right shape?** It was designed to replay agent runs, which a harness now owns. It may
+  still make sense for print and device state. If kept, events stay append-only and additive.
+- **Exact auto-permission levels.** Starting a print is gated by the harness's ask-every-time with the server's
+  capabilities as a second layer. Whether any future mode should grant more, and under what proof, is open. Full
+  autonomy is meant to be a later, deliberate change.
+- **Stronger separation between agent and guardrails**, such as shipping managed-settings instructions or running the
+  server as a separate OS user. See [safety.md](safety.md).
+- **Where the viewer's data limits sit** (decimated layers, page size) as parts get larger.
