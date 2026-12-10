@@ -64,7 +64,7 @@ pub(crate) fn viewer_meta() -> Value {
 }
 
 /// The tool set: the device and slicer reads, `cad_build`, `slice_model`, the print requests and decisions, the
-/// filament tools and `file_feedback`. See the module docs for which capability each one needs.
+/// filament tools and the feedback tools. See the module docs for which capability each one needs.
 pub fn standard_registry(deps: ToolDeps) -> ToolRegistry {
     let mut r = ToolRegistry::new();
     let tools: Vec<Arc<dyn crate::Tool>> = vec![
@@ -88,6 +88,7 @@ pub fn standard_registry(deps: ToolDeps) -> ToolRegistry {
         Arc::new(filament::RemoveSpool::new(&deps)),
         Arc::new(preview::PreviewData::new(&deps)),
         Arc::new(feedback::FileFeedback::new(&deps)),
+        Arc::new(feedback::ListFeedback::new(&deps)),
     ];
     for t in tools {
         r.register(t).expect("the standard tool names are unique");
@@ -141,7 +142,7 @@ mod tests {
     use physical_types::permissions::{Capability, PermissionMode};
 
     /// Every standard tool and the capability it must need, in name order. A new tool must be added here on purpose.
-    const EXPECTED: [(&str, Capability); 20] = [
+    const EXPECTED: [(&str, Capability); 21] = [
         ("add_spool", Capability::ManageFilament),
         ("cad_build", Capability::RunCad),
         ("cancel_print", Capability::StartPrint),
@@ -149,6 +150,7 @@ mod tests {
         ("file_feedback", Capability::Feedback),
         ("file_print_request", Capability::RequestPrint),
         ("list_devices", Capability::ReadDevices),
+        ("list_feedback", Capability::Feedback),
         ("list_filament", Capability::ReadDevices),
         ("list_presets", Capability::ReadDevices),
         ("load_spool", Capability::ManageFilament),

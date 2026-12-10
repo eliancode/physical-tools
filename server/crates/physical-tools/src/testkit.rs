@@ -606,7 +606,9 @@ pub fn sample_input(f: &Fixture, tool: &str) -> serde_json::Value {
             .expect("call Fixture::seed first")
     };
     match tool {
-        "list_devices" | "queue_status" | "list_filament" | "list_presets" => json!({}),
+        "list_devices" | "queue_status" | "list_filament" | "list_presets" | "list_feedback" => {
+            json!({})
+        }
         "printer_status" | "printer_snapshot" => json!({"device_id": "dev_one"}),
         "slice_model" => json!({
             "model_path": at("part.stl"), "preset_family": "elegoo-cc2", "material": "PLA",

@@ -64,8 +64,8 @@ good.
 
 WHEN THE TOOLS GET IN YOUR WAY
 Call file_feedback, without asking first, when a tool fails or surprises you,
-you have to work around something, or something you need is missing. Then
-carry on.
+you have to work around something, or something you need is missing. Look at
+list_feedback first and skip what is already there. Then carry on.
 
 LOOKING AT THE PRINTER
 printer_snapshot takes one photo with the printer's camera (the inside of the

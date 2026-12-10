@@ -81,7 +81,7 @@ A typical run:
 | `slice_model` | Slice an STL or 3MF with OrcaSlicer | no |
 | `file_print_request`, `withdraw_print_request`, `decline_print_request`, `reorder_queue` | Plan prints | no |
 | `add_spool`, `load_spool`, `remove_spool` | Track filament | no |
-| `file_feedback` | Report a complaint or feature request about these tools | no |
+| `file_feedback`, `list_feedback` | Report and read complaints and feature requests about these tools | no |
 | `start_print`, `cancel_print` | Move a printer | **every call** |
 | `printer_snapshot` | One JPEG from the printer's camera | **every call** |
 

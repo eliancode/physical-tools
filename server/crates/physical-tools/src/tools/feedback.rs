@@ -1,6 +1,6 @@
-//! `file_feedback`: an agent's complaint or feature request about physical-tools itself.
+//! `file_feedback` and `list_feedback`: agents' complaints and feature requests about physical-tools itself.
 //!
-//! Open in every mode and never asks the person: it only adds one line to a file of the server's own. The file is
+//! Open in every mode and never ask the person: they only add to and read a file of the server's own. The file is
 //! `<data_dir>/feedback.jsonl`, one JSON object per line, outside any repository, because what an agent writes may
 //! name the person's other projects.
 
@@ -19,6 +19,10 @@ const MAX_TITLE_CHARS: usize = 120;
 const MAX_DETAILS_CHARS: usize = 4000;
 /// For `tool` and `thread_id`, which are names.
 const MAX_NAME_CHARS: usize = 100;
+/// `list_feedback` shows this many of the newest reports, with this much of each one's details: enough to
+/// recognise a duplicate without filling the agent's context.
+const MAX_LISTED: usize = 100;
+const EXCERPT_CHARS: usize = 300;
 
 pub struct FileFeedback {
     path: PathBuf,
@@ -52,12 +56,12 @@ struct Input {
 }
 
 /// One line of the file.
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 struct Entry {
     id: String,
     /// Unix time in milliseconds.
     at: Ts,
-    server_version: &'static str,
+    server_version: String,
     kind: Kind,
     title: String,
     details: String,
@@ -89,8 +93,8 @@ impl Tool for FileFeedback {
         "File a complaint or a feature request about these physical tools, for the people who maintain them. Use \
          it freely, without asking the person: when a tool failed or surprised you, an error or description \
          misled you, you had to work around something, or a tool or option you needed does not exist. One call \
-         per problem, with what you were doing and what would have helped. It does not fix anything now, so carry \
-         on with your task."
+         per problem, with what you were doing and what would have helped. Check `list_feedback` first and do not \
+         file what is already there. It does not fix anything now, so carry on with your task."
     }
 
     fn input_schema(&self) -> Value {
@@ -132,7 +136,7 @@ impl Tool for FileFeedback {
         let entry = Entry {
             id: format!("fb_{}", uuid::Uuid::now_v7().simple()),
             at: Ts::now(),
-            server_version: env!("CARGO_PKG_VERSION"),
+            server_version: env!("CARGO_PKG_VERSION").to_string(),
             kind: input.kind,
             title,
             details,
@@ -156,6 +160,68 @@ impl Tool for FileFeedback {
         Ok(
             json!({"ok": true, "feedback_id": entry.id, "message": "Recorded for the maintainers. Carry on with your task."}),
         )
+    }
+}
+
+pub struct ListFeedback {
+    path: PathBuf,
+}
+
+impl ListFeedback {
+    pub(super) fn new(deps: &ToolDeps) -> Self {
+        Self {
+            path: deps.feedback_file.clone(),
+        }
+    }
+}
+
+#[async_trait]
+impl Tool for ListFeedback {
+    fn name(&self) -> &str {
+        "list_feedback"
+    }
+
+    fn description(&self) -> &str {
+        "List the complaints and feature requests already filed about these physical tools, newest first. Call it \
+         before `file_feedback`, so the same problem is not filed twice. Long details are cut short."
+    }
+
+    fn input_schema(&self) -> Value {
+        json!({"type": "object", "properties": {}, "additionalProperties": false})
+    }
+
+    fn capability(&self) -> Capability {
+        Capability::Feedback
+    }
+
+    fn annotations(&self) -> Option<Value> {
+        Some(json!({"readOnlyHint": true}))
+    }
+
+    async fn call(&self, _ctx: &ToolContext, _input: Value) -> Result<Value, ToolError> {
+        let text = match tokio::fs::read(&self.path).await {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(failed("Reading the feedback", e)),
+        };
+        // The person may edit the file by hand, so a line that is not a report is skipped, not an error.
+        let entries: Vec<Entry> = text
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect();
+        let listed: Vec<Value> = entries
+            .iter()
+            .rev()
+            .take(MAX_LISTED)
+            .map(|e| {
+                let mut details: String = e.details.chars().take(EXCERPT_CHARS).collect();
+                if details.len() < e.details.len() {
+                    details.push('…');
+                }
+                json!({"id": e.id, "kind": e.kind, "tool": e.tool, "title": e.title, "details": details})
+            })
+            .collect();
+        Ok(json!({"total": entries.len(), "feedback": listed}))
     }
 }
 
@@ -218,5 +284,36 @@ mod tests {
             ));
         }
         assert!(!f.feedback_file().exists());
+    }
+
+    #[tokio::test]
+    async fn the_list_is_newest_first_short_and_survives_hand_edits() {
+        let f = Fixture::new();
+        let r = f.registry();
+        let ctx = f.ctx(PermissionMode::Ask);
+        let empty = r.invoke(&ctx, "list_feedback", json!({})).await.unwrap();
+        assert_eq!(empty, json!({"total": 0, "feedback": []}));
+
+        for (title, details) in [("old", "short".to_string()), ("new", "ü".repeat(400))] {
+            r.invoke(
+                &ctx,
+                "file_feedback",
+                json!({"kind": "complaint", "title": title, "details": details}),
+            )
+            .await
+            .unwrap();
+        }
+        let mut text = std::fs::read_to_string(f.feedback_file()).unwrap();
+        text.push_str("a note by hand\n");
+        std::fs::write(f.feedback_file(), text).unwrap();
+
+        let out = r.invoke(&ctx, "list_feedback", json!({})).await.unwrap();
+        assert_eq!(out["total"], 2);
+        assert_eq!(out["feedback"][0]["title"], "new");
+        assert_eq!(
+            out["feedback"][0]["details"],
+            format!("{}…", "ü".repeat(300))
+        );
+        assert_eq!(out["feedback"][1]["details"], "short");
     }
 }

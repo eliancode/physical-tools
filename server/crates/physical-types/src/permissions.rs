@@ -37,7 +37,7 @@ pub enum Capability {
     /// Take a still image with a printer's camera. No mode grants it; only `extra = ["camera"]` does, and T3 Code
     /// asks the person to approve each such call (a camera sees the person's room).
     Camera,
-    /// Report a complaint or feature request about physical-tools. Every mode grants it.
+    /// Report and read complaints and feature requests about physical-tools. Every mode grants it.
     Feedback,
 }
 

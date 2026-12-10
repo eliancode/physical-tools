@@ -35,7 +35,7 @@ Calling the agent back when a print ends: `start_print` takes `notify_thread_id`
 sends that thread a message through `t3 thread send` (config `[notify] t3_cli`, default `~/.t3/bin/t3`; the pending
 watches are `print-callbacks.json` in the data dir). Why: [../docs/agents.md](../docs/agents.md#calling-the-agent-back-when-a-print-ends).
 
-Agents report complaints and feature requests with `file_feedback`; they are appended to `feedback.jsonl` in the data
+Agents report complaints and feature requests with `file_feedback` (and read them with `list_feedback`); they are appended to `feedback.jsonl` in the data
 dir (default `~/.local/share/physical-tools/`), one JSON object per line. Why:
 [../docs/agents.md](../docs/agents.md#complaints-and-feature-requests).
 
