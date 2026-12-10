@@ -52,4 +52,7 @@ regex = "1"
 clap = { version = "4", features = ["derive"] }
 # added by physical-api / physical-server
 libc = "0.2"
+# the slicer thumbnail: Orca's render is a PNG inside the project 3MF
+image = { version = "0.25", default-features = false, features = ["png"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
 tokio-tungstenite = "0.29"

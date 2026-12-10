@@ -6,6 +6,7 @@ mod orca;
 mod pool;
 mod presets;
 mod process;
+mod thumbnail;
 
 pub use orca::{OrcaConfig, OrcaSlicer, find_binary};
 pub use pool::{PoolConfig, WorkerPool};

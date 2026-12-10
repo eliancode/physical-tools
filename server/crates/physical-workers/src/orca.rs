@@ -3,6 +3,7 @@
 //! A slice is two CLI passes in a work directory of its own, as the old harness ran them (2026-11-29): first
 //! `--assemble` the model with the machine, process and filament settings into `project.3mf`, then `--slice 0` that
 //! project, which writes `plate_1.gcode`.
+//! The CLI never writes the preview picture into that G-code, so it is added here (see `thumbnail`).
 //! Each pass has the config's timeout; a pass that outlives it is killed with its whole process group. The G-code is
 //! read back, checked for the stability alert Orca gives when supports are off, and stored in the blob store.
 //!
@@ -11,6 +12,7 @@
 
 use crate::presets::{self, SlicePlan};
 use crate::process::{command, kill_group, spawn_failure};
+use crate::thumbnail;
 use crate::{PresetFamily, Result, SliceRequest, SliceResult, Slicer, WorkerError};
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -321,9 +323,19 @@ impl OrcaSlicer {
                 }
             }
         }
-        tokio::fs::read(work.join("plate_1.gcode"))
+        let mut gcode = tokio::fs::read(work.join("plate_1.gcode"))
             .await
-            .map_err(|_| WorkerError::Reported("OrcaSlicer wrote no G-code for the model".into()))
+            .map_err(|_| {
+                WorkerError::Reported("OrcaSlicer wrote no G-code for the model".into())
+            })?;
+        // A missing picture does not make the print wrong, so it is a warning and not a failed slice.
+        if let Err(why) = thumbnail::embed(&mut gcode, &work.join("project.3mf"), &plan.machine) {
+            tracing::warn!(%why, "the G-code has no preview picture");
+            log.push_str(&format!(
+                "warning: the G-code has no preview picture: {why}\n"
+            ));
+        }
+        Ok(gcode)
     }
 }
 

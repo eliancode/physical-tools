@@ -20,6 +20,9 @@ physical-store.workspace = true
 bytes.workspace = true
 tokio-util.workspace = true
 libc.workspace = true
+base64.workspace = true
+image.workspace = true
+zip.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
