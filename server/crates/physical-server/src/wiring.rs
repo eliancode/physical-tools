@@ -122,6 +122,7 @@ pub async fn build_app(config: &Config) -> anyhow::Result<App> {
         devices: registry.clone(),
         cad: config.cad_worker(),
         callbacks: Some(notifier.clone()),
+        feedback_file: data_dir.join("feedback.jsonl"),
     }));
     let resources: Vec<McpResource> = vec![viewer_resource()];
     let mcp = mcp_router(

@@ -77,6 +77,27 @@ Decisions:
   printer or in the harness does send one.
 - Only prints started with `start_print` are watched.
 
+## Complaints and feature requests
+
+Agents are the main users of these tools, so they can say what is wrong with them: `file_feedback` takes a `kind`
+(`complaint` or `feature_request`), a title, details, and optionally the tool and the agent's thread id. It appends
+one JSON object per line to `feedback.jsonl` in the server's data directory (default
+`~/.local/share/physical-tools/feedback.jsonl`). To read it:
+
+```sh
+jq -r '[.kind, .tool // "-", .title] | @tsv' ~/.local/share/physical-tools/feedback.jsonl
+```
+
+Decisions:
+
+- **Free to use.** Every permission mode grants it and the install adds no approval hook; the briefing tells agents
+  not to ask first.
+- **In the data directory, not the repository or an issue tracker.** Agents work in the person's other projects, so a
+  report may name private things; nothing leaves the machine until a person copies it. The data directory also
+  survives reinstalling the server.
+- **A plain file, not the event log.** Reports are notes for whoever maintains the tools, not printer state. Deleting
+  handled lines is fine.
+
 ## The viewer
 
 `cad_build`, `slice_model` and `file_print_request` carry `_meta.ui.resourceUri = ui://physical/viewer`. The harness

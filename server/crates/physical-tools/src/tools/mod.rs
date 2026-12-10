@@ -8,6 +8,7 @@
 mod briefing;
 mod cad;
 mod devices;
+mod feedback;
 mod filament;
 mod manage;
 mod preview;
@@ -23,6 +24,7 @@ use physical_workers::Slicer;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 pub use cad::CadConfig;
@@ -39,6 +41,8 @@ pub struct ToolDeps {
     pub cad: CadConfig,
     /// Where `start_print` asks for a message back when the print ends. `None`: the callback is not offered.
     pub callbacks: Option<Arc<dyn crate::PrintCallbacks>>,
+    /// Where `file_feedback` appends what agents report.
+    pub feedback_file: PathBuf,
 }
 
 /// The MCP App that shows a model or G-code under a tool call (`apps/viewer.html`).
@@ -59,8 +63,8 @@ pub(crate) fn viewer_meta() -> Value {
     json!({"ui": {"resourceUri": VIEWER_URI}})
 }
 
-/// The tool set: the device and slicer reads, `cad_build`, `slice_model`, the print requests and decisions, and the
-/// filament tools. See the module docs for which capability each one needs.
+/// The tool set: the device and slicer reads, `cad_build`, `slice_model`, the print requests and decisions, the
+/// filament tools and `file_feedback`. See the module docs for which capability each one needs.
 pub fn standard_registry(deps: ToolDeps) -> ToolRegistry {
     let mut r = ToolRegistry::new();
     let tools: Vec<Arc<dyn crate::Tool>> = vec![
@@ -83,6 +87,7 @@ pub fn standard_registry(deps: ToolDeps) -> ToolRegistry {
         Arc::new(filament::LoadSpool::new(&deps)),
         Arc::new(filament::RemoveSpool::new(&deps)),
         Arc::new(preview::PreviewData::new(&deps)),
+        Arc::new(feedback::FileFeedback::new(&deps)),
     ];
     for t in tools {
         r.register(t).expect("the standard tool names are unique");
@@ -136,11 +141,12 @@ mod tests {
     use physical_types::permissions::{Capability, PermissionMode};
 
     /// Every standard tool and the capability it must need, in name order. A new tool must be added here on purpose.
-    const EXPECTED: [(&str, Capability); 19] = [
+    const EXPECTED: [(&str, Capability); 20] = [
         ("add_spool", Capability::ManageFilament),
         ("cad_build", Capability::RunCad),
         ("cancel_print", Capability::StartPrint),
         ("decline_print_request", Capability::RequestPrint),
+        ("file_feedback", Capability::Feedback),
         ("file_print_request", Capability::RequestPrint),
         ("list_devices", Capability::ReadDevices),
         ("list_filament", Capability::ReadDevices),
@@ -317,7 +323,10 @@ mod tests {
                 let granted = mode.capabilities().contains(&cap);
                 // The expectations behind the matrix, spelled out.
                 let expected = match (mode, cap) {
-                    (_, Capability::ReadDevices | Capability::ReadWorkspace) => true,
+                    (
+                        _,
+                        Capability::ReadDevices | Capability::ReadWorkspace | Capability::Feedback,
+                    ) => true,
                     (_, Capability::Camera) => false,
                     (PermissionMode::Ask, _) => false,
                     (PermissionMode::Design, Capability::RequestPrint | Capability::StartPrint) => {

@@ -136,7 +136,7 @@ fn default_inline_max() -> usize {
 
 /// What agents may do without being refused. `mode` is one of `ask`, `design`, `plan`; `extra` adds capabilities
 /// (`read_workspace`, `write_workspace`, `run_cad`, `slice`, `simulate`, `read_devices`, `request_print`,
-/// `manage_filament`, `start_print`, `camera`). `start_print` starts and cancels real prints, and `camera` takes
+/// `manage_filament`, `start_print`, `camera`, `feedback`). `start_print` starts and cancels real prints, and `camera` takes
 /// photos with a printer's camera; no mode grants either.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]

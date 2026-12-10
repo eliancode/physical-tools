@@ -499,6 +499,10 @@ impl Fixture {
         }
     }
 
+    pub fn feedback_file(&self) -> PathBuf {
+        self.dir.path().join("feedback.jsonl")
+    }
+
     pub fn deps(&self) -> crate::ToolDeps {
         crate::ToolDeps {
             blobs: self.blobs.clone(),
@@ -507,6 +511,7 @@ impl Fixture {
             devices: self.devices.clone(),
             cad: self.cad.clone(),
             callbacks: None,
+            feedback_file: self.feedback_file(),
         }
     }
 
@@ -621,6 +626,7 @@ pub fn sample_input(f: &Fixture, tool: &str) -> serde_json::Value {
         "add_spool" => json!({"material": "PETG", "color": "black", "initial_g": 1000}),
         "load_spool" | "remove_spool" => json!({"spool_id": first_spool()}),
         "physical_briefing" => json!({}),
+        "file_feedback" => json!({"kind": "complaint", "title": "Slow", "details": "It was slow."}),
         "preview_data" => {
             let sha = "ab".repeat(32);
             f.blobs.blobs.lock().unwrap().insert(

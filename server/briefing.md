@@ -62,6 +62,11 @@ tell the person and record the result in the part's log. A message that says
 done only means the printer finished the job; ask the person if the part is
 good.
 
+WHEN THE TOOLS GET IN YOUR WAY
+Call file_feedback, without asking first, when a tool fails or surprises you,
+you have to work around something, or something you need is missing. Then
+carry on.
+
 LOOKING AT THE PRINTER
 printer_snapshot takes one photo with the printer's camera (the inside of the
 printer, from the side). The person is asked to approve every call, so use it
