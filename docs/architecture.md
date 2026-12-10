@@ -14,8 +14,9 @@ Consequences:
 - **No UI of our own.** Every feature is a tool that answers in chat. Filament tracking is `add_spool` and
   `list_filament`; the queue is `queue_status`; a print request is a structured result. The only graphics are the
   model and G-code viewer, shipped as an MCP App so the harness renders it under the tool call.
-- **No hosted pages.** An embedded page cannot reach a server on a private network anyway, so the viewer pulls its
-  data through an app-only tool (`preview_data`) instead of fetching.
+- **No hosted pages.** The viewer pulls its data through an app-only tool (`preview_data`), which also works from
+  another device. T3 Code refuses that once the thread's session has stopped, so the viewer then fetches the same pages
+  from `GET /viewer/data` on the listen address.
 - **The same server works from a terminal, another harness or a phone**, because nothing depends on one client.
 
 Alternatives that were rejected: building a separate agent development environment (months spent matching an existing

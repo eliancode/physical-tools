@@ -1,8 +1,9 @@
 //! `preview_data`: the pages of a model or G-code that the viewer MCP App (`apps/viewer.html`) draws.
 //!
-//! Only the app calls it (`_meta.ui.visibility = ["app"]`): the frame T3 Code runs the app in cannot reach this
-//! server, so it asks the host to call this tool, one page at a time. A file is parsed once into all its pages
-//! and the last few files are kept, so paging through a large G-code does not parse it again per page.
+//! Only the app calls it (`_meta.ui.visibility = ["app"]`): it asks the host to call this tool, one page at a time.
+//! The host refuses once the thread that made the view has stopped, so the app then fetches the same pages from
+//! `GET /viewer/data` (see `mcp.rs`). A file is parsed once into all its pages and the last few files are kept, so
+//! paging through a large G-code does not parse it again per page.
 
 use super::parse_input;
 use crate::{McpResource, Tool, ToolContext, ToolError};
@@ -18,16 +19,18 @@ use std::sync::{Arc, Mutex};
 /// How many parsed files are kept.
 const CACHE_FILES: usize = 4;
 
-/// The viewer app as an MCP resource. It loads three.js from jsdelivr, which its CSP must declare.
-pub fn viewer_resource() -> McpResource {
+/// The viewer app as an MCP resource. It loads three.js from jsdelivr and may fetch its data from `server_url` (this
+/// server, `http://host:port`); its CSP must declare both.
+pub fn viewer_resource(server_url: &str) -> McpResource {
     McpResource {
         uri: super::VIEWER_URI.to_string(),
         name: "Model and G-code viewer".to_string(),
         mime_type: "text/html;profile=mcp-app".to_string(),
-        text: include_str!("../../../../apps/viewer.html").to_string(),
+        text: include_str!("../../../../apps/viewer.html")
+            .replace("__VIEWER_DATA_URL__", &format!("{server_url}/viewer/data")),
         meta: Some(json!({
             "ui": {
-                "csp": {"resourceDomains": ["https://cdn.jsdelivr.net"]},
+                "csp": {"resourceDomains": ["https://cdn.jsdelivr.net"], "connectDomains": [server_url]},
                 "prefersBorder": true
             }
         })),
@@ -213,14 +216,14 @@ mod tests {
     }
 
     #[test]
-    fn the_viewer_resource_is_an_mcp_app_with_its_cdn_declared() {
-        let r = super::viewer_resource();
+    fn the_viewer_resource_is_an_mcp_app_with_its_cdn_and_server_declared() {
+        let r = super::viewer_resource("http://127.0.0.1:7878");
+        assert!(r.text.contains("'http://127.0.0.1:7878/viewer/data'"));
         assert_eq!(r.uri, "ui://physical/viewer");
         assert_eq!(r.mime_type, "text/html;profile=mcp-app");
         assert!(r.text.contains("ui/initialize"));
-        assert_eq!(
-            r.meta.unwrap()["ui"]["csp"]["resourceDomains"],
-            json!(["https://cdn.jsdelivr.net"])
-        );
+        let csp = r.meta.unwrap()["ui"]["csp"].clone();
+        assert_eq!(csp["resourceDomains"], json!(["https://cdn.jsdelivr.net"]));
+        assert_eq!(csp["connectDomains"], json!(["http://127.0.0.1:7878"]));
     }
 }

@@ -81,7 +81,14 @@ A print starts only through `POST /v1/devices/{id}/start-next`, and only with a 
 
 A shutdown closes open streams with `1001`.
 
+## `/viewer/data`
+
+`GET /viewer/data?kind=model|gcode&sha256=<hash>&page=<n>` returns one page of geometry for the viewer app (the same as
+the `preview_data` tool), with `Access-Control-Allow-Origin: *`; `404` for an unknown file or page.
+
 ## `/mcp`
+
+A POST without `Content-Type: application/json` is `415`, so a web page cannot call tools.
 
 One endpoint: `POST http://127.0.0.1:7878/mcp`. The minimal MCP "Streamable HTTP" subset:
 

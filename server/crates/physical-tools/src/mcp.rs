@@ -6,15 +6,22 @@
 //! `tools/call`, `resources/list`, `resources/read`. Every tool call goes through [`ToolRegistry::invoke`], where
 //! permissions are enforced; this module never decides anything about permissions.
 //!
-//! Resources are static: the server passes them to [`mcp_router`] at start-up. There are none yet.
+//! Resources are static: the server passes them to [`mcp_router`] at start-up.
+//!
+//! `GET /viewer/data` serves the pages of `preview_data` straight to the viewer app, for when its host cannot call
+//! tools. It is the only route a web page may read (CORS), and a file is named by its sha256.
+//!
+//! A POST to `/mcp` must say `Content-Type: application/json`. A web page can only send that after a CORS preflight,
+//! which `/mcp` never grants, so no page (the viewer included) can call tools behind the harness's back.
 
 use crate::{ToolContext, ToolError, ToolRegistry};
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::State;
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::extract::{Query, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::routing::{get, post};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -84,6 +91,7 @@ pub fn mcp_router(
                 .get(method_not_allowed)
                 .delete(method_not_allowed),
         )
+        .route("/viewer/data", get(viewer_data))
         .with_state(McpState {
             registry,
             ctx: Arc::new(ctx),
@@ -105,7 +113,40 @@ fn json_response(status: StatusCode, body: &Value) -> Response {
     resp
 }
 
-async fn handle_post(State(st): State<McpState>, body: Bytes) -> Response {
+#[derive(Deserialize)]
+struct ViewerQuery {
+    kind: String,
+    sha256: String,
+    #[serde(default)]
+    page: usize,
+}
+
+async fn viewer_data(State(st): State<McpState>, Query(q): Query<ViewerQuery>) -> Response {
+    let input = json!({"kind": q.kind, "sha256": q.sha256, "page": q.page});
+    let mut resp = match st.registry.invoke(&st.ctx, "preview_data", input).await {
+        Ok(page) => json_response(StatusCode::OK, &page),
+        Err(e) => json_response(StatusCode::NOT_FOUND, &json!({"error": e.to_string()})),
+    };
+    // The app's frame is sandboxed, so its origin is `null`.
+    resp.headers_mut().insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        HeaderValue::from_static("*"),
+    );
+    resp
+}
+
+async fn handle_post(State(st): State<McpState>, headers: HeaderMap, body: Bytes) -> Response {
+    let is_json = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("application/json"));
+    if !is_json {
+        return json_response(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            &error_reply(Value::Null, -32600, "Content-Type must be application/json"),
+        );
+    }
     let message: Value = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(e) => {
@@ -278,6 +319,7 @@ mod tests {
     use crate::testkit::*;
     use axum::body::Body;
     use axum::http::Request;
+    use physical_store::BlobStore;
     use physical_types::permissions::PermissionMode;
     use tower::ServiceExt;
 
@@ -291,6 +333,60 @@ mod tests {
             text: "# Briefing\n".into(),
             meta: Some(json!({"audience": "agents"})),
         }
+    }
+
+    #[tokio::test]
+    async fn a_post_a_web_page_could_send_without_asking_is_refused() {
+        let r = rig(PermissionMode::Plan);
+        let call = json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}).to_string();
+        for content_type in [None, Some("text/plain")] {
+            let mut req = Request::post("/mcp");
+            if let Some(t) = content_type {
+                req = req.header("content-type", t);
+            }
+            let resp = r
+                .router
+                .clone()
+                .oneshot(req.body(Body::from(call.clone())).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_viewer_can_read_preview_pages_over_http() {
+        let r = rig(PermissionMode::Plan);
+        let gcode = include_bytes!("../../physical-gcode/tests/fixtures/cube_cc2_pla.gcode");
+        let blob = r
+            .fixture
+            .blobs
+            .put(gcode.to_vec().into(), Some("cube.gcode".into()), None)
+            .await
+            .unwrap();
+        let get = |uri: String| {
+            r.router
+                .clone()
+                .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+        };
+        let resp = get(format!(
+            "/viewer/data?kind=gcode&sha256={}&page=0",
+            blob.sha256
+        ))
+        .await
+        .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 22)
+            .await
+            .unwrap();
+        let page: Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(!page["layers"].as_array().unwrap().is_empty());
+
+        let missing = get(format!("/viewer/data?kind=gcode&sha256={}", "0".repeat(64)))
+            .await
+            .unwrap();
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
     }
 
     struct Rig {
@@ -581,7 +677,12 @@ mod tests {
         let resp = r
             .router
             .clone()
-            .oneshot(Request::post("/mcp").body(Body::from("{not json")).unwrap())
+            .oneshot(
+                Request::post("/mcp")
+                    .header("content-type", "application/json")
+                    .body(Body::from("{not json"))
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);

@@ -106,7 +106,8 @@ Decisions:
 
 `cad_build`, `slice_model` and `file_print_request` carry `_meta.ui.resourceUri = ui://physical/viewer`. The harness
 renders `server/apps/viewer.html` (three.js, loaded from a CDN) in a sandboxed frame under the tool call: summary, checks,
-an orbitable model, and a layer slider for G-code. The frame cannot reach the server, so it pages geometry through the
-app-only `preview_data` tool; tool results are compact (pages of about 175 KB, not the whole file).
+an orbitable model, and a layer slider for G-code. It pages geometry through the
+app-only `preview_data` tool, and from `GET /viewer/data` on this server when the thread that made the view has stopped
+(T3 Code then refuses tool calls; this fallback needs a browser on the same machine); tool results are compact (pages of about 175 KB, not the whole file).
 
 Where the host does not support MCP Apps the tools still return everything as text and structured content.

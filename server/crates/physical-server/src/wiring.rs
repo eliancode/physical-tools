@@ -124,7 +124,7 @@ pub async fn build_app(config: &Config) -> anyhow::Result<App> {
         callbacks: Some(notifier.clone()),
         feedback_file: data_dir.join("feedback.jsonl"),
     }));
-    let resources: Vec<McpResource> = vec![viewer_resource()];
+    let resources: Vec<McpResource> = vec![viewer_resource(&format!("http://{}", config.listen))];
     let mcp = mcp_router(
         tools,
         tool_context(config),

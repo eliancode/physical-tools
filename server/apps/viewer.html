@@ -514,10 +514,32 @@ body.full .view{flex:1;height:auto;min-height:200px}
     if (ld.gen === loadGen) updateProgress(ld);
   }
 
+  // T3 Code only calls tools while the thread that made this view is running. The server serves the same pages
+  // over HTTP, and writes its address here, so the view still loads after the thread has stopped.
+  var DATA_URL = '__VIEWER_DATA_URL__';
+
+  function directPage(args) {
+    return fetch(DATA_URL + '?' + new URLSearchParams(args)).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    }).then(function (sc) { return { structuredContent: sc }; });
+  }
+
+  // The host first (it also works from another device), the server when the host refuses.
+  function getPage(ld, args) {
+    if (ld.direct) return directPage(args);
+    return request('tools/call', { name: ld.viewer.data_tool, arguments: args }).catch(function (hostError) {
+      return directPage(args).then(function (res) {
+        ld.direct = true;
+        return res;
+      }, function () { throw hostError; });
+    });
+  }
+
   function fetchPage(ld, page) {
     ld.inFlight++;
     var args = Object.assign({}, ld.viewer.args || {}, { page: page });
-    request('tools/call', { name: ld.viewer.data_tool, arguments: args }).then(function (res) {
+    getPage(ld, args).then(function (res) {
       if (ld.gen !== loadGen) return;
       ld.inFlight--;
       try {
