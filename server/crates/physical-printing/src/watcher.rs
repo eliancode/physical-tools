@@ -7,10 +7,14 @@
 //! - `Offline` -> nothing. The request stays `Running`; after [`crate::PrintConfig::offline_grace`] the printer is flagged
 //!   in its availability. A blip must not fail a print that is still going.
 //!
+//! A printer that starts a job the server did not send is looked at too: if the file is a queued request's, a person
+//! started it on the printer and that request is now `Running`. Anything else only means the bed is in use, so a
+//! scheduled start is dropped.
+//!
 //! `Idle` and `Finished` are ignored for a moment after a job starts (see [`crate::PrintConfig::start_grace`]) because
 //! the printer may still be reporting the previous state.
 
-use crate::manager::{PrintManager, device_err};
+use crate::manager::{PrintManager, device_err, has_job};
 use crate::{PrintError, Result};
 use physical_device::PrinterDevice;
 use physical_types::device::{DeviceStatus, PrinterState};
@@ -25,6 +29,7 @@ use tokio::task::{JoinHandle, JoinSet};
 /// The background tasks started by [`PrintManager::spawn_watchers`]. Dropping it stops them.
 pub struct Watchers {
     supervisor: JoinHandle<()>,
+    queue: JoinHandle<()>,
 }
 
 impl Watchers {
@@ -34,6 +39,7 @@ impl Watchers {
 impl Drop for Watchers {
     fn drop(&mut self) {
         self.supervisor.abort();
+        self.queue.abort();
     }
 }
 
@@ -70,7 +76,17 @@ impl PrintManager {
                 }
             }
         });
-        Watchers { supervisor }
+        // Its own task: sending a file to a printer takes a while and must not hold up the watching.
+        let me = self.clone();
+        let queue = tokio::spawn(async move {
+            let mut tick = tokio::time::interval(me.config.queue_interval);
+            loop {
+                tick.tick().await;
+                me.start_due(Ts::now()).await;
+                me.stage_queue().await;
+            }
+        });
+        Watchers { supervisor, queue }
     }
 
     /// One printer: listen to its live updates and poll it, until it is unregistered.
@@ -153,6 +169,10 @@ impl PrintManager {
             .await?;
         }
 
+        if has_job(status.state) {
+            self.job_seen(&status).await?;
+        }
+
         let saw_active = {
             let mut rt = self.lock_runtime();
             let r = rt.entry(device_id.clone()).or_default();
@@ -164,6 +184,7 @@ impl PrintManager {
                 if let Some(p) = status.progress {
                     r.last_progress = Some(p);
                 }
+                r.in_job = has_job(status.state);
             }
             if matches!(
                 status.state,
@@ -218,6 +239,44 @@ impl PrintManager {
             }
             _ => Ok(()),
         }
+    }
+
+    /// The printer has a job. If the server did not send it, find out whether a person started a queued file on
+    /// the printer's screen. Callers hold `cmd`.
+    async fn job_seen(&self, status: &DeviceStatus) -> Result<()> {
+        let device_id = &status.device_id;
+        if self.lock_state().active_on(device_id).is_some() {
+            return Ok(());
+        }
+        let was_in_job = self.lock_runtime().get(device_id).is_some_and(|r| r.in_job);
+        if !was_in_job {
+            self.use_bed(device_id);
+        }
+        let file = status
+            .job_file
+            .as_deref()
+            .map(|f| f.rsplit('/').next().unwrap_or(f));
+        let started_here = file.and_then(|file| {
+            self.lock_state()
+                .approved_on(device_id)
+                .into_iter()
+                .find(|r| r.printer_file() == file)
+                .map(|r| r.id.clone())
+        });
+        if let Some(id) = started_here {
+            tracing::info!(request = %id, "a person started this queued print on the printer");
+            self.move_to(&id, PrintRequestState::Armed, None, Actor::Person)
+                .await?;
+            self.move_to(&id, PrintRequestState::Running, None, Actor::System)
+                .await?;
+            self.reset_run(device_id);
+        }
+        self.drop_schedule(
+            device_id,
+            "the printer started a job before the scheduled time, so the bed is no longer known to be clear",
+        )
+        .await?;
+        Ok(())
     }
 
     async fn fail_running(&self, request: &PrintRequest, reason: String) -> Result<()> {

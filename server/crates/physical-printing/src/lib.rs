@@ -13,10 +13,14 @@
 //!   whole `PrintService`: `start_print` approves and starts, `cancel_print` stops. Both need the `start_print`
 //!   capability, which no permission mode grants, and are set to ask every time in the agent's harness, so a person
 //!   approves each call. [`AgentPrintPort`] is the narrower door (file, read, withdraw) for callers that need no more.
-//! - `start_next` needs `bed_clear && filament_loaded` from a person, a printer that accepts a job and has none
-//!   armed or running, and the request's G-code hash to still match what was reviewed. Nothing else starts a
-//!   real print. One job at a time per printer. If sending or starting fails the request ends `Failed`; it is
-//!   never left `Armed`, not even across a restart.
+//! - The server starts a print only with `bed_clear && filament_loaded` from a person (`start_next`,
+//!   `start_request`, or a `schedule_start` that fires later), on a printer that accepts a job and has none armed
+//!   or running, with the request's G-code hash still matching what was reviewed. One job at a time per printer.
+//!   If sending or starting fails the request ends `Failed`; it is never left `Armed`, not even across a restart.
+//! - A scheduled start is for one request and one clear bed: it is dropped if the printer starts anything else
+//!   first, or if it could not start within [`PrintConfig::schedule_window`] of its time.
+//! - The files of queued requests are put on their printer while it is free. A person who starts one on the
+//!   printer's screen is recognized by the file name, and the request runs like any other.
 //! - Filing a request runs the G-code analysis on the file itself and refuses a failing report. The summary comes
 //!   from the report, never from the agent.
 //! - When a running job finishes, deduct the grams from the loaded spool and log `FilamentUsed`.
@@ -40,13 +44,13 @@ mod testutil;
 
 pub use agent::AgentPrintPort;
 pub use analyzer::{GcodeAnalyzer, StockAnalyzer};
-pub use manager::{DEFAULT_REVIEW_MAX_AGE, PrintConfig, PrintManager};
+pub use manager::{DEFAULT_REVIEW_MAX_AGE, MAX_SCHEDULE_AHEAD, PrintConfig, PrintManager};
 pub use watcher::Watchers;
 
 use async_trait::async_trait;
 use physical_types::api::v1::{AddSpool, QueueView};
 use physical_types::filament::Spool;
-use physical_types::printing::PrintRequest;
+use physical_types::printing::{PrintRequest, ScheduledStart};
 use physical_types::*;
 
 pub type Result<T> = std::result::Result<T, PrintError>;
@@ -92,7 +96,7 @@ pub trait PrintService: Send + Sync {
         by: physical_types::event::Actor,
     ) -> Result<PrintRequest>;
     async fn reorder(&self, order: Vec<PrintRequestId>) -> Result<()>;
-    /// The person starts the next approved request on `device_id` (or a given one first in the queue).
+    /// The person starts the next approved request on `device_id`.
     async fn start_next(
         &self,
         device_id: &DeviceId,
@@ -100,6 +104,33 @@ pub trait PrintService: Send + Sync {
         filament_loaded: bool,
         level_bed: bool,
     ) -> Result<PrintRequest>;
+    /// The person starts this approved request, wherever it is in the queue.
+    async fn start_request(
+        &self,
+        id: &PrintRequestId,
+        bed_clear: bool,
+        filament_loaded: bool,
+        level_bed: bool,
+    ) -> Result<PrintRequest>;
+    /// The person says the bed is clear but this approved request must not start before `at`. Replaces an earlier
+    /// scheduled start on the same printer.
+    async fn schedule_start(
+        &self,
+        id: &PrintRequestId,
+        at: Ts,
+        bed_clear: bool,
+        filament_loaded: bool,
+        level_bed: bool,
+    ) -> Result<ScheduledStart>;
+    /// Drop a printer's scheduled start. The request stays in the queue. `None` if nothing was scheduled.
+    async fn unschedule_start(
+        &self,
+        device_id: &DeviceId,
+        reason: &str,
+    ) -> Result<Option<ScheduledStart>>;
+    /// Counts how often a printer's bed has been used since the server started. A "bed is clear" that was asked
+    /// for at one count is void at another.
+    fn bed_uses(&self, device_id: &DeviceId) -> u64;
 
     // ---- filament ----
     async fn spools(&self) -> Result<Vec<Spool>>;

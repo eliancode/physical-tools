@@ -31,8 +31,8 @@ It is short on purpose: only what an agent needs.
   all at once: what to measure, with what, and a photo with a ruler in it. Then wait.
 - **Design rules** are generic FDM starting values (walls of at least 1.2 mm, 0.2 to 0.3 mm clearance for sliding fits,
   holes print small, overhangs of 45 degrees or less, pick the print orientation first), not tuned to one printer.
-- **Print requests.** What to put in one, and that `start_print` is called only when the person asks, with the harness's
-  approval standing for "bed clear, filament loaded".
+- **Print requests.** What to put in one, and that `queue_print` and `start_print` are called only when the person asks,
+  with the harness's approval of a start standing for "bed clear, filament loaded".
 
 Anything the tools already enforce (approval, the G-code review, the request state machine) is not repeated in the
 prompt beyond "do not route around it".
@@ -46,15 +46,17 @@ prompt beyond "do not route around it".
    `overrides` deliberately.
 5. `file_print_request` files the request. The server runs its G-code review and the viewer shows the checks and the
    layers. The agent tells the person the request id and what to look at, and stops.
-6. If the person asks for the print, the agent calls `start_print`; the harness prompts the person.
-7. When the print ends, the agent is called back.
+6. If the person asks for the print, the agent calls `start_print` (or `queue_print` while another print runs); the
+   harness prompts the person.
+7. When the print ends, the agent is called back. If more is queued, the person starts the next one once the bed is
+   clear, without the agent: see [safety.md](safety.md#starting-a-queued-print-without-the-agent).
 
 ## Calling the agent back when a print ends
 
 An MCP server cannot push to a client that only POSTs to it (`/mcp` has no event stream, and a T3 Code agent session
 has no inbound channel), so the callback goes through the harness's own command line:
 
-1. `start_print` takes an optional `notify_thread_id`. The agent passes its own thread id (T3 Code sets
+1. `start_print` and `queue_print` take an optional `notify_thread_id`. The agent passes its own thread id (T3 Code sets
    `$T3CODE_THREAD_ID` in the agent's shell, and the briefing tells it to). The tool refuses anything that is not a
    plain id before the print starts.
 2. The server writes `request id → thread id` to `print-callbacks.json` in its data directory.
@@ -73,9 +75,9 @@ Decisions:
   agent leaves it out, the result says `callback: not set` and no message comes.
 - **Retried, not fire-and-forget.** If the harness is closed when the print ends, undelivered messages stay in the file
   and are retried every 30 s for a day. A print that ended while the server was down is found on the next start.
-- **No message when the agent itself cancels** with `cancel_print`: it knows already. A cancel by the person at the
-  printer or in the harness does send one.
-- Only prints started with `start_print` are watched.
+- **A cancel sends one too**, including a `cancel_print` call: the person approved it, and the thread that is waiting
+  may not be the one that cancelled.
+- Only prints that went through `start_print` or `queue_print` are watched.
 
 ## Complaints and feature requests
 
@@ -103,6 +105,10 @@ Decisions:
   handled lines is fine.
 
 ## The viewer
+
+`queue_status`, `queue_print`, `start_print` and `unschedule_print` show the same app as a queue card: what prints, the
+queue with a "bed is clear" button per print, and an optional "not before" time. It reads the live queue from the
+server every 10 s, so it only works on the machine the server runs on; elsewhere it shows what the tool saw.
 
 `cad_build`, `slice_model` and `file_print_request` carry `_meta.ui.resourceUri = ui://physical/viewer`. The harness
 renders `server/apps/viewer.html` (three.js, loaded from a CDN) in a sandboxed frame under the tool call: summary, checks,

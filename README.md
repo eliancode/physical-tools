@@ -27,9 +27,12 @@ sliced part layer by layer. The part and print here are the bundled
 - **A G-code review the agent cannot skip.** The server parses the G-code itself and refuses to file a print request
   that fails its 13 checks (fits the bed, homes first, sane temperatures for the material, no skipped layers, heaters
   off at the end, and so on).
-- **A person approves every real print.** Starting or cancelling a print, and taking a photo with the printer camera,
-  are separate tools that your agent harness asks you about every time. See [Safety](#safety).
-- **Filament and queue tracking.** Spools, weight deducted when a print ends, one job per printer, a reorderable queue.
+- **A person approves every real print.** Queueing, starting or cancelling a print, and taking a photo with the
+  printer camera, are separate tools that your agent harness asks you about every time. See [Safety](#safety).
+- **A print queue that carries on when you say so.** Queue prints while one runs. Once you have cleared the bed, start
+  the next from a desktop notification, a button on the queue card in the chat, the printer's own screen, or by
+  telling the agent, now or "not before 7:00".
+- **Filament tracking.** Spools, weight deducted when a print ends.
 - **A 3D viewer inline in the chat.** The server ships an MCP App (a `ui://` resource,
   `ui://physical/viewer`), so the model and every G-code layer render under the tool call. No hosted page.
 - **The agent is called back when a print ends**, even if its turn ended hours earlier.
@@ -79,18 +82,20 @@ A typical run:
 | `list_devices`, `printer_status`, `queue_status`, `list_filament`, `list_presets` | Read state | no |
 | `cad_build` | Run a build123d part file, export STEP and STL | no |
 | `slice_model` | Slice an STL or 3MF with OrcaSlicer | no |
-| `file_print_request`, `withdraw_print_request`, `decline_print_request`, `reorder_queue` | Plan prints | no |
+| `file_print_request`, `withdraw_print_request`, `decline_print_request`, `reorder_queue`, `unschedule_print` | Plan prints | no |
 | `add_spool`, `load_spool`, `remove_spool` | Track filament | no |
 | `file_feedback`, `list_feedback` | Report and read complaints and feature requests about these tools | no |
-| `start_print`, `cancel_print` | Move a printer | **every call** |
+| `queue_print` | Add a print to the queue without starting it | **every call** |
+| `start_print`, `cancel_print` | Start (now or later) and stop | **every call** |
 | `printer_snapshot` | One JPEG from the printer's camera | **every call** |
 
 ## Safety
 
 Real-world tools need stricter rules than code tools. The short version:
 
-1. **The agent cannot start a print by itself.** `start_print` needs a capability that no permission mode grants, and
-   the install adds a Claude Code hook so your harness asks you on every call, also in "full access" mode.
+1. **The agent cannot start a print by itself.** `queue_print` and `start_print` need a capability that no permission
+   mode grants, and the install adds a Claude Code hook so your harness asks you on every call, also in "full access"
+   mode. Every start needs a person's "the bed is clear".
 2. **The G-code is checked by the server, not by the agent.** A request that fails the checks is never filed.
 3. **Files are fenced.** Agents pass absolute paths; anything outside the configured `roots` (after resolving `..`
    and symlinks) is refused.

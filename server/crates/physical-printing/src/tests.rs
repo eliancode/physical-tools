@@ -61,10 +61,7 @@ async fn happy_path_files_approves_starts_and_finishes() {
     let started = rig.mgr.start_next(&p.id(), true, true, true).await.unwrap();
     assert_eq!(started.state, Running);
     assert_eq!(p.uploads.lock().unwrap().len(), 1);
-    assert_eq!(
-        p.starts.lock().unwrap()[0],
-        (format!("{}.gcode", r.id), true)
-    );
+    assert_eq!(p.starts.lock().unwrap()[0], (r.printer_file(), true));
 
     rig.mgr
         .observe_status(p.set(PrinterState::Printing, Some(0.5)), Ts::now())
@@ -841,4 +838,223 @@ async fn availability_reports_next_and_queued() {
     assert_eq!(av.next.map(|r| r.id), Some(a.id));
     assert_eq!(rig.mgr.waiting_count(), 2);
     not_found(rig.mgr.device_availability(&DeviceId::new()).await);
+}
+
+// ---- the queue: later starts and starts on the printer ----------------------------------------------------------
+
+fn in_ms(ms: i64) -> Ts {
+    Ts(Ts::now().0 + ms)
+}
+
+const HOUR: i64 = 3_600_000;
+
+async fn schedule(rig: &Rig, id: &PrintRequestId) -> Ts {
+    let at = in_ms(HOUR);
+    rig.mgr
+        .schedule_start(id, at, true, true, false)
+        .await
+        .unwrap();
+    at
+}
+
+async fn scheduled(rig: &Rig) -> usize {
+    rig.mgr.queue().await.unwrap().scheduled.len()
+}
+
+/// The printer reports a job running `file`, as when a person starts it on the printer's screen.
+async fn printing_file(rig: &Rig, file: &str) {
+    let mut s = rig.printer().set(PrinterState::Printing, Some(0.1));
+    s.job_file = Some(file.into());
+    rig.mgr.observe_status(s, Ts::now()).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_scheduled_start_waits_for_its_time_and_survives_a_restart() {
+    let rig = Rig::new().await;
+    let r = rig.file_approved().await;
+    let at = schedule(&rig, &r.id).await;
+    let mgr = rig.reopen().await;
+    assert_eq!(mgr.queue().await.unwrap().scheduled[0].at, at);
+
+    mgr.start_due(Ts(at.0 - 1)).await;
+    assert!(rig.printer().starts.lock().unwrap().is_empty());
+    mgr.start_due(at).await;
+    assert_eq!(mgr.get(&r.id).await.unwrap().state, Running);
+    assert!(mgr.queue().await.unwrap().scheduled.is_empty());
+}
+
+#[tokio::test]
+async fn a_scheduled_start_takes_the_request_that_was_confirmed() {
+    let rig = Rig::new().await;
+    let first = rig.file_approved().await;
+    let second = rig.file_approved().await;
+    let at = schedule(&rig, &second.id).await;
+    rig.mgr.start_due(at).await;
+    assert_eq!(state_of(&rig, &second.id).await, Running);
+    assert_eq!(state_of(&rig, &first.id).await, Approved);
+}
+
+#[tokio::test]
+async fn a_scheduled_start_needs_the_words_a_future_time_and_a_free_bed() {
+    let rig = Rig::new().await;
+    let r = rig.file_approved().await;
+    let later = in_ms(HOUR);
+    refused(
+        rig.mgr
+            .schedule_start(&r.id, later, false, true, false)
+            .await,
+    );
+    refused(
+        rig.mgr
+            .schedule_start(&r.id, in_ms(-1), true, true, false)
+            .await,
+    );
+    refused(
+        rig.mgr
+            .schedule_start(&r.id, in_ms(100 * HOUR), true, true, false)
+            .await,
+    );
+    rig.printer().set(PrinterState::Printing, Some(0.5));
+    let why = refused(
+        rig.mgr
+            .schedule_start(&r.id, later, true, true, false)
+            .await,
+    );
+    assert!(why.contains("bed is not clear"), "{why}");
+    assert_eq!(scheduled(&rig).await, 0);
+}
+
+#[tokio::test]
+async fn a_scheduled_start_is_dropped_when_the_bed_is_used_first() {
+    let rig = Rig::new().await;
+    let r = rig.file_approved().await;
+    schedule(&rig, &r.id).await;
+    let uses = rig.mgr.bed_uses(&rig.printer().id());
+    printing_file(&rig, "something-from-the-usb-stick.gcode").await;
+    assert_eq!(scheduled(&rig).await, 0);
+    assert_eq!(state_of(&rig, &r.id).await, Approved);
+    assert_eq!(rig.mgr.bed_uses(&rig.printer().id()), uses + 1);
+    // The same job going on is the same use of the bed.
+    printing_file(&rig, "something-from-the-usb-stick.gcode").await;
+    assert_eq!(rig.mgr.bed_uses(&rig.printer().id()), uses + 1);
+}
+
+#[tokio::test]
+async fn a_scheduled_start_is_dropped_when_another_print_is_started_or_the_request_goes() {
+    let rig = Rig::new().await;
+    let first = rig.file_approved().await;
+    let second = rig.file_approved().await;
+    schedule(&rig, &second.id).await;
+    rig.mgr
+        .start_request(&first.id, true, true, false)
+        .await
+        .unwrap();
+    assert_eq!(scheduled(&rig).await, 0);
+
+    rig.mgr
+        .observe_status(
+            rig.printer().set(PrinterState::Finished, Some(1.0)),
+            Ts::now(),
+        )
+        .await
+        .unwrap();
+    schedule(&rig, &second.id).await;
+    rig.mgr.cancel(&second.id, Actor::Person).await.unwrap();
+    assert_eq!(scheduled(&rig).await, 0);
+}
+
+#[tokio::test]
+async fn a_scheduled_start_far_past_its_time_is_dropped_not_started() {
+    let rig = Rig::new().await;
+    let r = rig.file_approved().await;
+    let at = schedule(&rig, &r.id).await;
+    rig.printer().set(PrinterState::Offline, None);
+    rig.mgr.start_due(at).await;
+    assert_eq!(
+        scheduled(&rig).await,
+        1,
+        "tried again while the window is open"
+    );
+    rig.printer().set(PrinterState::Idle, None);
+    rig.mgr.start_due(Ts(at.0 + HOUR)).await;
+    assert_eq!(scheduled(&rig).await, 0);
+    assert_eq!(state_of(&rig, &r.id).await, Approved);
+    assert!(rig.printer().starts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn queued_files_are_put_on_the_free_printer_once() {
+    let rig = Rig::new().await;
+    let a = rig.file_approved().await;
+    let b = rig.file_approved().await;
+    let _waiting = rig.file().await;
+    rig.printer().set(PrinterState::Printing, Some(0.5));
+    rig.mgr.stage_queue().await;
+    assert!(rig.printer().uploads.lock().unwrap().is_empty());
+
+    rig.printer().set(PrinterState::Finished, Some(1.0));
+    rig.mgr.stage_queue().await;
+    rig.mgr.stage_queue().await;
+    let names: Vec<String> = rig
+        .printer()
+        .uploads
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(n, _)| n.clone())
+        .collect();
+    assert_eq!(names, [a.printer_file(), b.printer_file()]);
+    assert_eq!(rig.mgr.queue().await.unwrap().on_printer, [a.id, b.id]);
+    assert!(rig.printer().starts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_queued_file_started_on_the_printer_runs_as_that_request() {
+    let rig = Rig::new().await;
+    let a = rig.file_approved().await;
+    let b = rig.file_approved().await;
+    printing_file(&rig, &b.printer_file()).await;
+    assert_eq!(state_of(&rig, &b.id).await, Running);
+    assert_eq!(state_of(&rig, &a.id).await, Approved);
+    assert!(moves(&rig.store).contains(&(Armed, Actor::Person)));
+    assert!(rig.printer().starts.lock().unwrap().is_empty());
+
+    rig.mgr
+        .observe_status(
+            rig.printer().set(PrinterState::Finished, Some(1.0)),
+            Ts::now(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(state_of(&rig, &b.id).await, Done);
+}
+
+#[tokio::test]
+async fn a_file_nobody_approved_is_never_taken_for_a_request() {
+    let rig = Rig::new().await;
+    let r = rig.file().await;
+    printing_file(&rig, &r.printer_file()).await;
+    assert_eq!(state_of(&rig, &r.id).await, AwaitingReview);
+}
+
+#[test]
+fn the_printer_file_name_reads_like_the_title_and_stays_unique() {
+    let name = |title: &str, id: &str| {
+        let mut r: physical_types::printing::PrintRequest = serde_json::from_value(serde_json::json!({
+            "id": id, "device_id": "d", "title": title, "note": "", "model": null,
+            "gcode": {"sha256": "a", "size": 1, "name": null, "media_type": null},
+            "summary": {"weight_g": 1.0, "time_s": 1, "layers": 1, "material": "PLA", "nozzle_c": 1.0,
+                        "bed_c": 1.0, "preset_family": "x"},
+            "spool_id": null, "state": "approved", "created": 0, "updated": 0, "reason": null
+        }))
+        .unwrap();
+        r.note.clear();
+        r.printer_file()
+    };
+    assert_eq!(
+        name("Pencil (136 mm, black PLA)", "preq_0123abcdef"),
+        "pencil-136-mm-black-pla-abcdef.gcode"
+    );
+    assert_eq!(name("🥚", "preq_0123abcdef"), "print-abcdef.gcode");
+    assert!(name(&"long ".repeat(40), "preq_0123abcdef").len() <= 53);
 }

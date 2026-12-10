@@ -10,7 +10,7 @@ use physical_types::api::v1::{AddSpool, QueueView};
 use physical_types::device::{DeviceInfo, DeviceKind, DeviceStatus, PrinterProfile, PrinterState};
 use physical_types::event::{Actor, Event, StoredEvent};
 use physical_types::filament::Spool;
-use physical_types::printing::{PrintRequest, PrintRequestState, PrintSummary};
+use physical_types::printing::{PrintRequest, PrintRequestState, PrintSummary, ScheduledStart};
 use physical_types::*;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
@@ -358,6 +358,9 @@ impl PrintService for FakePrinting {
                 .filter(|r| r.state == PrintRequestState::AwaitingReview)
                 .cloned()
                 .collect(),
+            active: vec![],
+            scheduled: vec![],
+            on_printer: vec![],
         })
     }
     async fn approve(&self, id: &PrintRequestId) -> physical_printing::Result<PrintRequest> {
@@ -434,6 +437,40 @@ impl PrintService for FakePrinting {
             .ok_or_else(|| PrintError::Refused("nothing is queued for this printer".into()))?;
         Self::mv(&mut inner, &next, PrintRequestState::Armed, None)?;
         Self::mv(&mut inner, &next, PrintRequestState::Running, None)
+    }
+    async fn start_request(
+        &self,
+        id: &PrintRequestId,
+        bed_clear: bool,
+        filament_loaded: bool,
+        _level_bed: bool,
+    ) -> physical_printing::Result<PrintRequest> {
+        if !(bed_clear && filament_loaded) {
+            return Err(PrintError::Refused("the person has not confirmed".into()));
+        }
+        let mut inner = lock(&self.inner);
+        Self::mv(&mut inner, id, PrintRequestState::Armed, None)?;
+        Self::mv(&mut inner, id, PrintRequestState::Running, None)
+    }
+    async fn schedule_start(
+        &self,
+        _id: &PrintRequestId,
+        _at: Ts,
+        _bed_clear: bool,
+        _filament_loaded: bool,
+        _level_bed: bool,
+    ) -> physical_printing::Result<ScheduledStart> {
+        Err(PrintError::Refused("the fake does not schedule".into()))
+    }
+    async fn unschedule_start(
+        &self,
+        _device_id: &DeviceId,
+        _reason: &str,
+    ) -> physical_printing::Result<Option<ScheduledStart>> {
+        Ok(None)
+    }
+    fn bed_uses(&self, _device_id: &DeviceId) -> u64 {
+        0
     }
     async fn spools(&self) -> physical_printing::Result<Vec<Spool>> {
         Ok(lock(&self.inner).spools.clone())

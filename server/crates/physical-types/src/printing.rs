@@ -96,6 +96,41 @@ pub struct PrintRequest {
     pub reason: Option<String>,
 }
 
+impl PrintRequest {
+    /// The name the sliced file has on the printer. A person reads it on the printer's screen, so it starts with
+    /// the title; the end of the id keeps it unique and lets the server recognize a job started there.
+    pub fn printer_file(&self) -> String {
+        let words: String = self
+            .title
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_lowercase()
+                } else {
+                    ' '
+                }
+            })
+            .collect();
+        let mut name = words.split_whitespace().collect::<Vec<_>>().join("-");
+        name.truncate(40);
+        let name = name.trim_end_matches('-');
+        let name = if name.is_empty() { "print" } else { name };
+        let id: Vec<char> = self.id.as_str().chars().collect();
+        let tail: String = id[id.len().saturating_sub(6)..].iter().collect();
+        format!("{name}-{tail}.gcode")
+    }
+}
+
+/// A start a person confirmed for later: "the bed is clear, but do not print before `at`".
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ScheduledStart {
+    pub device_id: DeviceId,
+    /// The one request the person confirmed. Reordering the queue does not change what starts.
+    pub request_id: PrintRequestId,
+    pub at: Ts,
+    pub level_bed: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::PrintRequestState::*;

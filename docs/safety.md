@@ -5,11 +5,11 @@ its own and cannot do the one irreversible thing, starting a print, without a pe
 
 ## The layers
 
-1. **Capabilities at the tool call.** `start_print` (which also covers `cancel_print`) and `camera` are not part of any
-   permission mode; only `extra = ["start_print", "camera"]` in `server.toml` grants them. Without that line the server
+1. **Capabilities at the tool call.** `start_print` (which also covers `queue_print` and `cancel_print`) and `camera`
+   are not part of any permission mode; only `extra = ["start_print", "camera"]` in `server.toml` grants them. Without that line the server
    refuses the call itself.
 2. **The harness asks the person, every call.** `deploy/install.sh` installs a Claude Code `PreToolUse` hook
-   (`~/.claude/hooks/physical-ask-print.sh`) on `mcp__physical__(start_print|cancel_print|printer_snapshot)` that
+   (`~/.claude/hooks/physical-ask-print.sh`) on `mcp__physical__(queue_print|start_print|cancel_print|printer_snapshot)` that
    answers "ask". The harness then shows its own approval prompt in the thread. This holds in "full access" modes too:
    a hook's decision is enforced even when ordinary permission prompts are skipped.
 3. **The server's own G-code review.** `file_print_request` parses the G-code itself and refuses to file a request that
@@ -25,6 +25,37 @@ its own and cannot do the one irreversible thing, starting a print, without a pe
    access code is in its own mode-600 file, never in `server.toml` or the repository.
 
 Why layers 1 and 2 are separate: a mistake in one is caught by the other.
+
+## Starting a queued print without the agent
+
+A queued print is approved; what is still missing is "the bed is clear". The person can say that in four places:
+
+| Where | What stands for "bed clear, filament loaded" |
+|---|---|
+| To the agent | approving `start_print` |
+| The queue card in the chat | pressing its button |
+| The desktop notification after a print | pressing its button |
+| The printer's screen | starting the queued file there |
+
+The middle two start a print **without a harness prompt**, because the click is itself the person's statement. What
+keeps them from being a way around the prompt:
+
+- The card's routes (`/viewer/queue/...`) need a token that the server writes into the viewer app's HTML. It is never
+  in a tool result, so the model does not see it, and a web page cannot read it. A program on your machine that goes
+  looking can find it, which is the same limit as the unauthenticated HTTP API (below).
+- The notification names one print and is void if the printer has been used since it was shown. Only the button
+  counts, not a click on the notification.
+- A later start ("not before 7:00") is for one request and one clear bed: it is dropped if the printer starts anything
+  else first, or if it cannot start within 15 minutes of its time. A server that was off past that does not start it.
+- All of this exists only when `start_print` is granted in `server.toml`. `[notify] desktop = false` switches the
+  notification off.
+
+The server cannot see the bed. A scheduled start trusts that nobody put something on it in the meantime without
+printing.
+
+So that a queued print can be started on the printer, the server **uploads queued files to the printer while it is
+free**. Uploading moves nothing. A file stays on the printer after its request is cancelled; starting it there then is
+an ordinary manual print the server ignores.
 
 ## Why the approval is a harness hook and not a button on the printer
 
@@ -52,6 +83,8 @@ unasked. It has the same two layers as `start_print`.
   - The stronger place for the ask rule is Claude Code's *managed settings* (`/etc/claude-code/managed-settings.json`),
     which is root-owned, so the agent cannot change it. The installer does not do this because it needs `sudo`.
   - The server's config should likewise not be writable by the agent's user if you rely on the capability layer.
+- **The HTTP API.** `/v1/...` on the listen address has no authentication, including the route that starts the next
+  queued print. An agent with shell access could call it.
 - **Other harnesses.** The ask-every-time guarantee is verified for Claude Code (including through T3 Code). Other
   providers enforce permissions differently; check each before trusting it.
 - **"Done" does not mean "good".** The server knows the printer finished the job. Whether the part is any good is the

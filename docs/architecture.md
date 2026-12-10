@@ -13,10 +13,11 @@ Consequences:
 
 - **No UI of our own.** Every feature is a tool that answers in chat. Filament tracking is `add_spool` and
   `list_filament`; the queue is `queue_status`; a print request is a structured result. The only graphics are the
-  model and G-code viewer, shipped as an MCP App so the harness renders it under the tool call.
+  viewer for models, G-code and the queue, shipped as an MCP App so the harness renders it under the tool call.
 - **No hosted pages.** The viewer pulls its data through an app-only tool (`preview_data`), which also works from
   another device. T3 Code refuses that once the thread's session has stopped, so the viewer then fetches the same pages
-  from `GET /viewer/data` on the listen address.
+  from `GET /viewer/data` on the listen address. The queue card reads and starts through `/viewer/queue` the same way
+  (see [safety.md](safety.md)).
 - **The same server works from a terminal, another harness or a phone**, because nothing depends on one client.
 
 Alternatives that were rejected: building a separate agent development environment (months spent matching an existing
@@ -71,14 +72,24 @@ slicer agree about the machine.
 ## Print requests
 
 The state machine of a print request. The planning tools take a request as far as `awaiting_review`; only
-`start_print`, which needs the gated capability, goes further.
+`queue_print` and `start_print`, which need the gated capability, go further.
 
 `drafted → awaiting_review → approved → armed → running → done`, ending in `failed`, `declined`, `cancelled` or
 `expired`.
 
-In the current tools, `start_print` approves a filed request, moves it to the front of its printer's queue and starts
-it in one call. That call is the one a person approves in their harness; see [safety.md](safety.md). The server
-refuses to start a request whose G-code changed since it was reviewed.
+`queue_print` approves a filed request: it joins the end of its printer's queue. `start_print` approves it if needed
+and starts exactly that request, now or at `not_before`. Both are calls a person approves in their harness; see
+[safety.md](safety.md). The server refuses to start a request whose G-code changed since it was reviewed.
+
+Nothing in the queue starts on "the printer finished": the bed still holds the part. It starts when a person says the
+bed is clear, and the server owns the ways to say it, so none of them needs an agent to be running:
+
+- **A scheduled start** is an event (`print_start_scheduled`), so it survives a restart. It names one request, so
+  reordering the queue does not change what starts.
+- **A desktop notification** (`notify-send`) when a print ends and another is queued.
+- **The queue card**, the viewer app under `queue_status`.
+- **The printer's screen.** While a printer is free the server uploads its queued files, named after their title. A
+  job whose file name is a queued request's is that request: it goes `armed` (by the person) and `running`.
 
 ## Permissions: capabilities, not roles
 

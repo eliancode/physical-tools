@@ -4,6 +4,7 @@
 //! then the tool layer (which needs the print manager), and last the API state.
 
 use crate::config::Config;
+use crate::desktop::{BedPrompts, NotifySend};
 use crate::notify::{Notifier, T3Cli};
 use physical_api::state::AppState;
 use physical_device::{DeviceConfig, DeviceRegistry, PluginConfig};
@@ -11,11 +12,15 @@ use physical_device_cc2::Cc2Driver;
 use physical_printing::{PrintManager, StockAnalyzer};
 use physical_store::Store;
 use physical_tools::{
-    McpResource, ToolContext, ToolDeps, mcp_router, standard_registry, viewer_resource,
+    McpResource, ToolContext, ToolDeps, card_router, mcp_router, standard_registry, viewer_resource,
 };
 use physical_types::StreamId;
 use physical_types::event::Event;
+use physical_types::permissions::{Capability, Decision};
 use physical_workers::{OrcaConfig, OrcaSlicer};
+use std::io::{Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
 use std::sync::Arc;
 use tracing::info;
 
@@ -106,6 +111,13 @@ pub async fn build_app(config: &Config) -> anyhow::Result<App> {
     );
     notifier.spawn(store.events.clone());
 
+    // ---- asking the person for a clear bed (only where this server may start prints at all) ----
+    let may_start = config.permissions().decide(Capability::StartPrint) == Decision::Allow;
+    if may_start && let Some(path) = config.notify_send() {
+        BedPrompts::new(Arc::new(NotifySend { path }), printing.clone())
+            .spawn(store.events.clone());
+    }
+
     // ---- tools and slicer ----
     let slicer = Arc::new(OrcaSlicer::new(
         store.blobs.clone(),
@@ -124,13 +136,24 @@ pub async fn build_app(config: &Config) -> anyhow::Result<App> {
         callbacks: Some(notifier.clone()),
         feedback_file: data_dir.join("feedback.jsonl"),
     }));
-    let resources: Vec<McpResource> = vec![viewer_resource(&format!("http://{}", config.listen))];
-    let mcp = mcp_router(
+    let card_token = if may_start {
+        card_token(&data_dir)?
+    } else {
+        String::new()
+    };
+    let resources: Vec<McpResource> = vec![viewer_resource(
+        &format!("http://{}", config.listen),
+        &card_token,
+    )];
+    let mut mcp = mcp_router(
         tools,
         tool_context(config),
         INSTRUCTIONS.to_string(),
         resources,
     );
+    if may_start {
+        mcp = mcp.merge(card_router(printing.clone(), registry.clone(), &card_token));
+    }
 
     let state = AppState::new(
         store.events.clone(),
@@ -145,4 +168,26 @@ pub async fn build_app(config: &Config) -> anyhow::Result<App> {
         state: state.with_health_warnings(Arc::new(move || warnings.clone())),
         mcp,
     })
+}
+
+/// The secret the queue card sends with a click. Kept in the data directory, so cards already in a thread still work
+/// after a restart.
+fn card_token(data_dir: &Path) -> anyhow::Result<String> {
+    let path = data_dir.join("viewer-token");
+    if let Ok(token) = std::fs::read_to_string(&path)
+        && token.trim().len() == 64
+    {
+        return Ok(token.trim().to_string());
+    }
+    let mut bytes = [0u8; 32];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&path)?
+        .write_all(token.as_bytes())?;
+    Ok(token)
 }

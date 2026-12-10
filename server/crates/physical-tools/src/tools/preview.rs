@@ -20,14 +20,20 @@ use std::sync::{Arc, Mutex};
 const CACHE_FILES: usize = 4;
 
 /// The viewer app as an MCP resource. It loads three.js from jsdelivr and may fetch its data from `server_url` (this
-/// server, `http://host:port`); its CSP must declare both.
-pub fn viewer_resource(server_url: &str) -> McpResource {
+/// server, `http://host:port`); its CSP must declare both. `card_token` lets the queue card read the queue and start
+/// prints (see [`crate::card_router`]); empty means the card only shows what the tool result said.
+pub fn viewer_resource(server_url: &str, card_token: &str) -> McpResource {
     McpResource {
         uri: super::VIEWER_URI.to_string(),
         name: "Model and G-code viewer".to_string(),
         mime_type: "text/html;profile=mcp-app".to_string(),
         text: include_str!("../../../../apps/viewer.html")
-            .replace("__VIEWER_DATA_URL__", &format!("{server_url}/viewer/data")),
+            .replace("__VIEWER_DATA_URL__", &format!("{server_url}/viewer/data"))
+            .replace(
+                "__VIEWER_QUEUE_URL__",
+                &format!("{server_url}/viewer/queue"),
+            )
+            .replace("__VIEWER_QUEUE_TOKEN__", card_token),
         meta: Some(json!({
             "ui": {
                 "csp": {"resourceDomains": ["https://cdn.jsdelivr.net"], "connectDomains": [server_url]},
@@ -217,8 +223,10 @@ mod tests {
 
     #[test]
     fn the_viewer_resource_is_an_mcp_app_with_its_cdn_and_server_declared() {
-        let r = super::viewer_resource("http://127.0.0.1:7878");
+        let r = super::viewer_resource("http://127.0.0.1:7878", "tok123");
         assert!(r.text.contains("'http://127.0.0.1:7878/viewer/data'"));
+        assert!(r.text.contains("'http://127.0.0.1:7878/viewer/queue'"));
+        assert!(r.text.contains("'tok123'"));
         assert_eq!(r.uri, "ui://physical/viewer");
         assert_eq!(r.mime_type, "text/html;profile=mcp-app");
         assert!(r.text.contains("ui/initialize"));

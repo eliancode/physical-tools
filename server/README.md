@@ -31,7 +31,7 @@ only). Docs: [docs/api-v1.md](docs/api-v1.md), [docs/device-plugin-protocol.md](
 | `physical-tools` | agent tools, permission check at each call, the MCP endpoint (`/mcp`) |
 | `physical-api`, `physical-server` | HTTP + WebSocket API; the binary, config, health, systemd unit |
 
-Calling the agent back when a print ends: `start_print` takes `notify_thread_id`; `crates/physical-server/src/notify.rs`
+Calling the agent back when a print ends: `start_print` and `queue_print` take `notify_thread_id`; `crates/physical-server/src/notify.rs`
 sends that thread a message through `t3 thread send` (config `[notify] t3_cli`, default `~/.t3/bin/t3`; the pending
 watches are `print-callbacks.json` in the data dir). Why: [../docs/agents.md](../docs/agents.md#calling-the-agent-back-when-a-print-ends).
 

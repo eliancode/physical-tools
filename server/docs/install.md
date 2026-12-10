@@ -12,7 +12,7 @@ c. Writes `~/.config/physical-tools/server.toml` only if it does not exist. It t
    The code is never printed.
 d. Installs the unit to `~/.config/systemd/user/` and runs `daemon-reload`. `--enable` also enables and starts it.
 e. Installs `~/.claude/hooks/physical-ask-print.sh` and adds it to `~/.claude/settings.json` as a `PreToolUse` hook on
-   `mcp__physical__(start_print|cancel_print|printer_snapshot)` that answers "ask". It also removes our two old `permissions.ask` rules.
+   `mcp__physical__(queue_print|start_print|cancel_print|printer_snapshot)` that answers "ask". It also removes our two old `permissions.ask` rules.
    It backs the file up to `settings.json.bak-<date>` first and replaces it atomically.
 f. Prints the registration command (it does not run it). g. Checks `/health` if the service is running.
 
@@ -58,7 +58,7 @@ is not in the rule list T3 reads.
 
 ## Allow starting prints
 
-No permission mode grants `start_print` (and `cancel_print`), or `camera` (`printer_snapshot`, the printer's camera). `install.sh` writes a config that allows them, because
+No permission mode grants `start_print` (which covers `queue_print` and `cancel_print`), or `camera` (`printer_snapshot`, the printer's camera). `install.sh` writes a config that allows them, because
 the ask hook above gates every call; to turn them off, remove the line and restart:
 
     [permissions]
@@ -76,6 +76,17 @@ The CLI must be able to write `~/.t3/userdata`, which the unit allows. Check it 
 does not show a sandbox failure):
 `systemd-run --user --wait --pipe -p ProtectHome=read-only -p ReadWritePaths=$HOME/.t3/userdata ~/.t3/bin/t3 thread list <project id>`.
 Pending callbacks are in `print-callbacks.json` in the data dir. Why it works this way: [../../docs/agents.md](../../docs/agents.md#calling-the-agent-back-when-a-print-ends).
+
+## The print queue
+
+When a print ends and another is queued for that printer, the server shows a desktop notification with a "Bed is
+clear, print it" button (`notify-send`, from libnotify). Switch it off or point it elsewhere in `server.toml`:
+
+    [notify]
+    desktop = false                 # no notification
+    notify_send = "/path/to/notify-send"
+
+The queue card in the chat keeps its secret in `viewer-token` in the data directory.
 
 ## Known weakness
 

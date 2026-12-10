@@ -181,13 +181,18 @@ pub struct CadSection {
     pub script: Option<PathBuf>,
 }
 
-/// How the server calls an agent back when its print ends.
+/// How the server calls an agent back when its print ends, and how it reaches the person's desktop.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NotifySection {
     /// T3 Code's command line, used as `t3 thread send <thread> <message>`. Default: `~/.t3/bin/t3`, the one the
     /// T3 Code desktop app writes.
     pub t3_cli: Option<PathBuf>,
+    /// Ask "bed clear? print next" in a desktop notification when a print ends and another is queued. Default true;
+    /// only when `start_print` is granted.
+    pub desktop: Option<bool>,
+    /// The `notify-send` program for those notifications. Default: `notify-send` from `PATH`.
+    pub notify_send: Option<PathBuf>,
 }
 
 /// The root of this checkout, from the crate's manifest directory (`crates/physical-server` is two levels down).
@@ -274,7 +279,10 @@ impl Config {
         for r in &mut self.roots {
             *r = expand_home(r);
         }
-        if let Some(p) = &mut self.notify.t3_cli {
+        for p in [&mut self.notify.t3_cli, &mut self.notify.notify_send]
+            .into_iter()
+            .flatten()
+        {
             *p = expand_home(p);
         }
         if let Some(p) = &mut self.slicer.orca_path {
@@ -292,6 +300,16 @@ impl Config {
     /// The folders agents may use, `~` expanded.
     pub fn roots(&self) -> Vec<PathBuf> {
         self.roots.clone()
+    }
+
+    /// The program that shows desktop notifications, or `None` when they are switched off.
+    pub fn notify_send(&self) -> Option<PathBuf> {
+        self.notify.desktop.unwrap_or(true).then(|| {
+            self.notify
+                .notify_send
+                .clone()
+                .unwrap_or_else(|| PathBuf::from("notify-send"))
+        })
     }
 
     /// T3 Code's command line: `[notify] t3_cli`, else `~/.t3/bin/t3`.

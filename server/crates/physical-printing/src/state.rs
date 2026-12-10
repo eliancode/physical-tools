@@ -8,7 +8,7 @@
 use physical_types::device::PrinterState;
 use physical_types::event::{Event, StoredEvent};
 use physical_types::filament::Spool;
-use physical_types::printing::{PrintRequest, PrintRequestState};
+use physical_types::printing::{PrintRequest, PrintRequestState, ScheduledStart};
 use physical_types::*;
 use std::collections::{BTreeMap, HashMap};
 
@@ -18,6 +18,8 @@ pub(crate) struct State {
     /// Approved requests, first to print first. Exactly the requests whose state is `Approved`.
     pub order: Vec<PrintRequestId>,
     pub spools: BTreeMap<SpoolId, Spool>,
+    /// Confirmed later starts, one per printer. Only ever for a request that is `Approved`.
+    pub scheduled: BTreeMap<DeviceId, ScheduledStart>,
     /// The last printer state that was logged per device (changes only, never progress ticks).
     pub device_states: HashMap<DeviceId, PrinterState>,
     /// Highest `seq` applied; makes `apply` idempotent.
@@ -57,6 +59,7 @@ impl State {
                         }
                     } else if from == PrintRequestState::Approved {
                         self.order.retain(|i| i != request_id);
+                        self.scheduled.retain(|_, s| &s.request_id != request_id);
                     }
                 }
             }
@@ -76,6 +79,13 @@ impl State {
                     }
                 }
                 self.order = next;
+            }
+            Event::PrintStartScheduled { start } => {
+                self.scheduled
+                    .insert(start.device_id.clone(), start.clone());
+            }
+            Event::PrintStartUnscheduled { device_id, .. } => {
+                self.scheduled.remove(device_id);
             }
             Event::SpoolAdded { spool } => {
                 self.spools.insert(spool.id.clone(), spool.clone());

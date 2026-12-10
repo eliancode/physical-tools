@@ -52,8 +52,19 @@ Slice with slice_model (pick a preset from list_presets), then file a print
 request with file_print_request: title, why, what you expect and want checked.
 The server computes weight, time and its own G-code checks and shows the
 person a 3D layer view. Then stop and tell the person the request is ready.
-Call start_print only when the person asks for it; T3 asks them to approve it,
-and by approving they confirm the bed is clear and the filament is loaded.
+
+QUEUEING AND STARTING
+Both only when the person asks, and T3 asks them to approve the call.
+- "Queue it", "print it after this one": queue_print. It claims nothing about
+  the bed, so it works while another print runs.
+- "Print it", "bed is clear, next one": start_print. Approving confirms the bed
+  is clear and the filament is loaded.
+- "Bed is clear, but not before 7": start_print with not_before. The server
+  starts it then by itself; unschedule_print calls it off.
+A queued print does not need you to start it. The person can also use the
+button on the queue card (queue_status shows it) or in the desktop notification,
+or start its file on the printer's screen. A finished print never means the bed
+is empty.
 Pass notify_thread_id: your own thread id, which `echo $T3CODE_THREAD_ID` gives
 in the shell. Then the server sends your thread a message when the print ends
 (done, failed or stopped), so do not poll queue_status or wait in a loop: tell

@@ -8,17 +8,21 @@ use bytes::Bytes;
 use physical_device::{DeviceError, DeviceLookup, StartOptions};
 use physical_store::{BlobStore, EventStore, StoreError};
 use physical_types::api::v1::{AddSpool, DeviceAvailability, QueueView};
+use physical_types::device::PrinterState;
 use physical_types::event::{Actor, Event};
 use physical_types::filament::Spool;
-use physical_types::printing::{PrintRequest, PrintRequestState, PrintSummary};
+use physical_types::printing::{PrintRequest, PrintRequestState, PrintSummary, ScheduledStart};
 use physical_types::*;
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 /// How long a request may wait for a person before `expire_stale` expires it (the server's timer uses this).
 pub const DEFAULT_REVIEW_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The furthest ahead a start can be scheduled.
+pub const MAX_SCHEDULE_AHEAD: Duration = Duration::from_secs(48 * 60 * 60);
 
 /// Timings and thresholds. The defaults are for real printers; tests shrink them.
 #[derive(Clone, Debug)]
@@ -41,6 +45,13 @@ pub struct PrintConfig {
     pub review_max_age: Duration,
     /// How often the supervisor expires stale requests.
     pub expire_interval: Duration,
+    /// How often due scheduled starts are tried and queued files are put on the printers.
+    pub queue_interval: Duration,
+    /// How long after its time a scheduled start may still happen. Later than this (the printer was off, the
+    /// server was down) it is dropped: the person's "the bed is clear" is too old.
+    pub schedule_window: Duration,
+    /// How long to wait before trying again to put a file on a printer that did not take it.
+    pub stage_retry: Duration,
 }
 
 impl Default for PrintConfig {
@@ -53,6 +64,9 @@ impl Default for PrintConfig {
             rescan_interval: Duration::from_secs(15),
             review_max_age: DEFAULT_REVIEW_MAX_AGE,
             expire_interval: Duration::from_secs(60),
+            queue_interval: Duration::from_secs(5),
+            schedule_window: Duration::from_secs(15 * 60),
+            stage_retry: Duration::from_secs(60),
         }
     }
 }
@@ -66,6 +80,12 @@ pub(crate) struct DeviceRuntime {
     pub last_progress: Option<f32>,
     /// Seen preparing/printing/paused/busy since the current job started.
     pub saw_active: bool,
+    /// The last report showed a job on the printer (preparing, printing or paused).
+    pub in_job: bool,
+    /// See [`PrintService::bed_uses`].
+    pub bed_uses: u64,
+    /// Why the due scheduled start did not happen at the last try.
+    pub start_blocked: Option<String>,
 }
 
 pub struct PrintManager {
@@ -79,6 +99,12 @@ pub struct PrintManager {
     /// same state. Never held while only reading.
     pub(crate) cmd: tokio::sync::Mutex<()>,
     pub(crate) runtime: Mutex<HashMap<DeviceId, DeviceRuntime>>,
+    /// Requests whose file was put on their printer since the server started.
+    staged: Mutex<HashSet<PrintRequestId>>,
+    /// When a failed staging upload may be tried again.
+    stage_after: Mutex<HashMap<PrintRequestId, std::time::Instant>>,
+    /// One upload at a time per printer.
+    uploads: Mutex<HashMap<DeviceId, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 pub(crate) fn store_err(e: StoreError) -> PrintError {
@@ -86,6 +112,14 @@ pub(crate) fn store_err(e: StoreError) -> PrintError {
         StoreError::NotFound(m) => PrintError::NotFound(m),
         other => PrintError::Other(other.to_string()),
     }
+}
+
+/// A job is on the printer.
+pub(crate) fn has_job(state: PrinterState) -> bool {
+    matches!(
+        state,
+        PrinterState::Preparing | PrinterState::Printing | PrinterState::Paused
+    )
 }
 
 pub(crate) fn device_err(e: DeviceError) -> PrintError {
@@ -97,6 +131,46 @@ pub(crate) fn device_err(e: DeviceError) -> PrintError {
 
 fn refused<T>(msg: impl Into<String>) -> Result<T> {
     Err(PrintError::Refused(msg.into()))
+}
+
+fn confirmed(bed_clear: bool, filament_loaded: bool) -> Result<()> {
+    if bed_clear && filament_loaded {
+        return Ok(());
+    }
+    refused(
+        "a person must confirm the bed is clear and the filament is loaded before a print starts",
+    )
+}
+
+/// The spool recorded in the printer must suit the request.
+fn check_filament(st: &State, next: &PrintRequest) -> Result<()> {
+    let device_id = &next.device_id;
+    if let Some(want) = &next.spool_id {
+        match st.spools.get(want) {
+            None => {
+                return refused(format!(
+                    "request {} expects spool {want}, which was removed",
+                    next.id
+                ));
+            }
+            Some(s) if s.loaded_in.as_ref() != Some(device_id) => {
+                return refused(format!(
+                    "request {} expects the {} {} spool ({want}) in this printer; record it with load_spool \
+                     first",
+                    next.id, s.color, s.material
+                ));
+            }
+            Some(_) => {}
+        }
+    } else if let Some(loaded) = st.spool_in(device_id)
+        && !loaded.material.eq_ignore_ascii_case(&next.summary.material)
+    {
+        return refused(format!(
+            "request {} is {} but the spool recorded in this printer is {}",
+            next.id, next.summary.material, loaded.material
+        ));
+    }
+    Ok(())
 }
 
 fn sha256_hex(data: &[u8]) -> String {
@@ -152,6 +226,9 @@ impl PrintManager {
             state: Mutex::new(state),
             cmd: tokio::sync::Mutex::new(()),
             runtime: Mutex::new(HashMap::new()),
+            staged: Mutex::new(HashSet::new()),
+            stage_after: Mutex::new(HashMap::new()),
+            uploads: Mutex::new(HashMap::new()),
         });
         mgr.settle_interrupted().await?;
         Ok(mgr)
@@ -363,8 +440,9 @@ impl PrintManager {
 
     // ---- starting ---------------------------------------------------------------------------------------------
 
-    /// The request `start_next` would take for this printer, after the one-job-at-a-time and filament checks.
-    fn pick_next(&self, device_id: &DeviceId) -> Result<PrintRequest> {
+    /// The request a start would take on this printer (`want`, or else the first in the queue), after the
+    /// one-job-at-a-time and filament checks.
+    fn pick(&self, device_id: &DeviceId, want: Option<&PrintRequestId>) -> Result<PrintRequest> {
         let st = self.lock_state();
         if let Some(active) = st.active_on(device_id) {
             return refused(format!(
@@ -372,37 +450,257 @@ impl PrintManager {
                 active.id, active.state
             ));
         }
-        let Some(next) = st.approved_on(device_id).first().map(|r| (*r).clone()) else {
-            return Err(PrintError::NotFound(format!(
-                "no approved print request waiting for device {device_id}"
-            )));
-        };
-        if let Some(want) = &next.spool_id {
-            match st.spools.get(want) {
+        let next = match want {
+            None => match st.approved_on(device_id).first() {
+                Some(r) => (*r).clone(),
                 None => {
+                    return Err(PrintError::NotFound(format!(
+                        "no approved print request waiting for device {device_id}"
+                    )));
+                }
+            },
+            Some(id) => {
+                let r = st
+                    .requests
+                    .get(id)
+                    .ok_or_else(|| PrintError::NotFound(format!("print request {id}")))?;
+                if r.state != PrintRequestState::Approved {
                     return refused(format!(
-                        "request {} expects spool {want}, which was removed",
-                        next.id
+                        "print request {id} is {:?}, not approved and waiting in the queue",
+                        r.state
                     ));
                 }
-                Some(s) if s.loaded_in.as_ref() != Some(device_id) => {
-                    return refused(format!(
-                        "request {} expects the {} {} spool ({want}) in this printer; record it with \
-                         load_spool first",
-                        next.id, s.color, s.material
-                    ));
-                }
-                Some(_) => {}
+                r.clone()
             }
-        } else if let Some(loaded) = st.spool_in(device_id)
-            && !loaded.material.eq_ignore_ascii_case(&next.summary.material)
-        {
+        };
+        check_filament(&st, &next)?;
+        Ok(next)
+    }
+
+    /// Send one approved request to its printer and start it.
+    async fn start(
+        &self,
+        device_id: &DeviceId,
+        want: Option<&PrintRequestId>,
+        bed_clear: bool,
+        filament_loaded: bool,
+        level_bed: bool,
+    ) -> Result<PrintRequest> {
+        confirmed(bed_clear, filament_loaded)?;
+        let device = self
+            .devices
+            .get(device_id)
+            .ok_or_else(|| PrintError::NotFound(format!("device {device_id}")))?;
+        let status = device.status().await.map_err(device_err)?;
+        if !status.accepts_job() {
             return refused(format!(
-                "request {} is {} but the spool recorded in this printer is {}",
-                next.id, next.summary.material, loaded.material
+                "the printer is {:?} and cannot take a job now",
+                status.state
             ));
         }
-        Ok(next)
+
+        let candidate = self.pick(device_id, want)?;
+        // What prints is exactly what was reviewed: read the file again and compare its hash.
+        let data = self.fetch_verified(&candidate.gcode).await?;
+
+        let request = {
+            let _g = self.cmd.lock().await;
+            // Nothing may have changed while the file was read.
+            let again = self.pick(device_id, want)?;
+            if again.id != candidate.id || again.gcode != candidate.gcode {
+                return refused("the queue changed while the print was being prepared; try again");
+            }
+            self.move_to(&again.id, PrintRequestState::Armed, None, Actor::Person)
+                .await?;
+            // A start scheduled for another print counted on this clear bed.
+            self.drop_schedule(device_id, "another print was started on the printer")
+                .await?;
+            self.use_bed(device_id);
+            again
+        };
+        let id = request.id.clone();
+
+        let file_name = request.printer_file();
+        let uploading = self.upload_lock(device_id);
+        let sent = {
+            let _u = uploading.lock().await;
+            device.upload(&file_name, data).await
+        };
+        if let Err(e) = sent {
+            let msg = format!("sending the file to the printer failed: {e}");
+            self.fail_armed(&id, msg.clone()).await?;
+            return Err(PrintError::Other(msg));
+        }
+        self.lock_staged().insert(id.clone());
+
+        let _g = self.cmd.lock().await;
+        let current = self.get(&id).await?.state;
+        if current != PrintRequestState::Armed {
+            return refused(format!(
+                "print request {id} became {current:?} while it was being sent; nothing was started"
+            ));
+        }
+        if let Err(e) = device.start(&file_name, StartOptions { level_bed }).await {
+            let msg = format!("the printer did not start the job: {e}");
+            self.move_to(
+                &id,
+                PrintRequestState::Failed,
+                Some(msg.clone()),
+                Actor::System,
+            )
+            .await?;
+            return Err(PrintError::Other(msg));
+        }
+        self.move_to(&id, PrintRequestState::Running, None, Actor::System)
+            .await?;
+        self.reset_run(device_id);
+        self.get(&id).await
+    }
+
+    // ---- the queue: scheduled starts and files on the printers ------------------------------------------------
+
+    /// Drop a printer's scheduled start, if it has one. Callers hold `cmd`.
+    pub(crate) async fn drop_schedule(
+        &self,
+        device_id: &DeviceId,
+        reason: &str,
+    ) -> Result<Option<ScheduledStart>> {
+        let Some(old) = self.lock_state().scheduled.get(device_id).cloned() else {
+            return Ok(None);
+        };
+        tracing::info!(request = %old.request_id, "scheduled start dropped: {reason}");
+        self.commit(
+            StreamId::Device(device_id.clone()),
+            vec![Event::PrintStartUnscheduled {
+                device_id: device_id.clone(),
+                request_id: old.request_id.clone(),
+                reason: reason.into(),
+            }],
+        )
+        .await?;
+        Ok(Some(old))
+    }
+
+    /// Start what is due. A printer that is not ready is tried again until the schedule window closes.
+    pub async fn start_due(&self, now: Ts) {
+        let due: Vec<ScheduledStart> = self
+            .lock_state()
+            .scheduled
+            .values()
+            .filter(|s| s.at.0 <= now.0)
+            .cloned()
+            .collect();
+        for s in due {
+            let late = now.0.saturating_sub(s.at.0) as i128;
+            if late > self.config.schedule_window.as_millis() as i128 {
+                let _g = self.cmd.lock().await;
+                let blocked = self
+                    .lock_runtime()
+                    .get_mut(&s.device_id)
+                    .and_then(|r| r.start_blocked.take())
+                    .unwrap_or_else(|| "the server was not running then".into());
+                let why = format!("it could not start near its time: {blocked}");
+                if let Err(e) = self.drop_schedule(&s.device_id, &why).await {
+                    tracing::warn!(request = %s.request_id, "dropping a scheduled start failed: {e}");
+                }
+                continue;
+            }
+            match self
+                .start(&s.device_id, Some(&s.request_id), true, true, s.level_bed)
+                .await
+            {
+                Ok(r) => tracing::info!(request = %r.id, "scheduled print started"),
+                Err(e) => {
+                    tracing::warn!(request = %s.request_id, "scheduled start did not happen yet: {e}");
+                    self.lock_runtime()
+                        .entry(s.device_id.clone())
+                        .or_default()
+                        .start_blocked = Some(e.to_string());
+                }
+            }
+        }
+    }
+
+    /// Put the files of queued requests on their printers while those are free, so a person can start one on the
+    /// printer's screen.
+    pub async fn stage_queue(&self) {
+        for device in self.devices.list() {
+            let device_id = device.info().id.clone();
+            let missing: Vec<PrintRequest> = {
+                let st = self.lock_state();
+                if st.active_on(&device_id).is_some() {
+                    continue;
+                }
+                let staged = self.lock_staged();
+                let after = self.stage_after.lock().unwrap_or_else(|e| e.into_inner());
+                let now = std::time::Instant::now();
+                st.approved_on(&device_id)
+                    .into_iter()
+                    .filter(|r| !staged.contains(&r.id))
+                    .filter(|r| after.get(&r.id).is_none_or(|t| *t <= now))
+                    .cloned()
+                    .collect()
+            };
+            if missing.is_empty() {
+                continue;
+            }
+            if !device.status().await.is_ok_and(|s| s.accepts_job()) {
+                continue;
+            }
+            for r in missing {
+                let sent = async {
+                    let data = self.fetch_verified(&r.gcode).await?;
+                    let uploading = self.upload_lock(&device_id);
+                    let _u = uploading.lock().await;
+                    // A start may have taken the printer while this waited.
+                    if self.lock_state().active_on(&device_id).is_some() {
+                        return Ok(false);
+                    }
+                    device
+                        .upload(&r.printer_file(), data)
+                        .await
+                        .map_err(device_err)?;
+                    Ok::<_, PrintError>(true)
+                }
+                .await;
+                match sent {
+                    Ok(true) => {
+                        self.lock_staged().insert(r.id.clone());
+                    }
+                    Ok(false) => break,
+                    Err(e) => {
+                        tracing::warn!(request = %r.id, "putting the queued file on the printer failed: {e}");
+                        self.stage_after
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert(
+                                r.id.clone(),
+                                std::time::Instant::now() + self.config.stage_retry,
+                            );
+                    }
+                }
+            }
+        }
+    }
+
+    fn lock_staged(&self) -> MutexGuard<'_, HashSet<PrintRequestId>> {
+        self.staged.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn upload_lock(&self, device_id: &DeviceId) -> Arc<tokio::sync::Mutex<()>> {
+        self.uploads
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(device_id.clone())
+            .or_default()
+            .clone()
+    }
+
+    pub(crate) fn use_bed(&self, device_id: &DeviceId) {
+        self.lock_runtime()
+            .entry(device_id.clone())
+            .or_default()
+            .bed_uses += 1;
     }
 
     async fn fail_armed(&self, id: &PrintRequestId, reason: String) -> Result<()> {
@@ -598,9 +896,30 @@ impl PrintService for PrintManager {
             .cloned()
             .collect();
         awaiting_review.sort_by(|a, b| (a.created, &a.id).cmp(&(b.created, &b.id)));
+        let staged = self.lock_staged();
+        let on_printer = st
+            .order
+            .iter()
+            .filter(|i| staged.contains(i))
+            .cloned()
+            .collect();
+        let active = st
+            .requests
+            .values()
+            .filter(|r| {
+                matches!(
+                    r.state,
+                    PrintRequestState::Armed | PrintRequestState::Running
+                )
+            })
+            .cloned()
+            .collect();
         Ok(QueueView {
             queue,
+            active,
             awaiting_review,
+            scheduled: st.scheduled.values().cloned().collect(),
+            on_printer,
         })
     }
 
@@ -678,69 +997,90 @@ impl PrintService for PrintManager {
         filament_loaded: bool,
         level_bed: bool,
     ) -> Result<PrintRequest> {
-        if !bed_clear || !filament_loaded {
-            return refused(
-                "a person must confirm the bed is clear and the filament is loaded before a print starts",
-            );
+        self.start(device_id, None, bed_clear, filament_loaded, level_bed)
+            .await
+    }
+
+    async fn start_request(
+        &self,
+        id: &PrintRequestId,
+        bed_clear: bool,
+        filament_loaded: bool,
+        level_bed: bool,
+    ) -> Result<PrintRequest> {
+        let device_id = self.get(id).await?.device_id;
+        self.start(&device_id, Some(id), bed_clear, filament_loaded, level_bed)
+            .await
+    }
+
+    async fn schedule_start(
+        &self,
+        id: &PrintRequestId,
+        at: Ts,
+        bed_clear: bool,
+        filament_loaded: bool,
+        level_bed: bool,
+    ) -> Result<ScheduledStart> {
+        confirmed(bed_clear, filament_loaded)?;
+        let now = Ts::now();
+        if at.0 <= now.0 {
+            return refused("the scheduled time is in the past");
         }
+        if at.0.saturating_sub(now.0) as i128 > MAX_SCHEDULE_AHEAD.as_millis() as i128 {
+            return refused(format!(
+                "a start can be scheduled at most {} h ahead",
+                MAX_SCHEDULE_AHEAD.as_secs() / 3600
+            ));
+        }
+        let device_id = self.get(id).await?.device_id;
         let device = self
             .devices
-            .get(device_id)
+            .get(&device_id)
             .ok_or_else(|| PrintError::NotFound(format!("device {device_id}")))?;
-        let status = device.status().await.map_err(device_err)?;
-        if !status.accepts_job() {
-            return refused(format!(
-                "the printer is {:?} and cannot take a job now",
-                status.state
-            ));
-        }
-
-        let candidate = self.pick_next(device_id)?;
-        // What prints is exactly what was reviewed: read the file again and compare its hash.
-        let data = self.fetch_verified(&candidate.gcode).await?;
-
-        let request = {
-            let _g = self.cmd.lock().await;
-            // Nothing may have changed while the file was read.
-            let again = self.pick_next(device_id)?;
-            if again.id != candidate.id || again.gcode != candidate.gcode {
-                return refused("the queue changed while the print was being prepared; try again");
-            }
-            self.move_to(&again.id, PrintRequestState::Armed, None, Actor::Person)
-                .await?;
-            again
-        };
-        let id = request.id.clone();
-
-        let file_name = format!("{id}.gcode");
-        if let Err(e) = device.upload(&file_name, data).await {
-            let msg = format!("sending the file to the printer failed: {e}");
-            self.fail_armed(&id, msg.clone()).await?;
-            return Err(PrintError::Other(msg));
-        }
+        // An unreachable printer is fine (it may be switched off until then); one with a job on it is not.
+        let on_it = device.status().await.is_ok_and(|s| has_job(s.state));
 
         let _g = self.cmd.lock().await;
-        let current = self.get(&id).await?.state;
-        if current != PrintRequestState::Armed {
+        let request = self.get(id).await?;
+        if on_it || self.lock_state().active_on(&device_id).is_some() {
+            return refused(
+                "a print is on the printer, so the bed is not clear; say it again when that print is off",
+            );
+        }
+        if request.state != PrintRequestState::Approved {
             return refused(format!(
-                "print request {id} became {current:?} while it was being sent; nothing was started"
+                "print request {id} is {:?}, not approved and waiting in the queue",
+                request.state
             ));
         }
-        if let Err(e) = device.start(&file_name, StartOptions { level_bed }).await {
-            let msg = format!("the printer did not start the job: {e}");
-            self.move_to(
-                &id,
-                PrintRequestState::Failed,
-                Some(msg.clone()),
-                Actor::System,
-            )
-            .await?;
-            return Err(PrintError::Other(msg));
-        }
-        self.move_to(&id, PrintRequestState::Running, None, Actor::System)
-            .await?;
-        self.reset_run(device_id);
-        self.get(&id).await
+        check_filament(&self.lock_state(), &request)?;
+        let start = ScheduledStart {
+            device_id: device_id.clone(),
+            request_id: id.clone(),
+            at,
+            level_bed,
+        };
+        self.commit(
+            StreamId::Device(device_id),
+            vec![Event::PrintStartScheduled {
+                start: start.clone(),
+            }],
+        )
+        .await?;
+        Ok(start)
+    }
+
+    async fn unschedule_start(
+        &self,
+        device_id: &DeviceId,
+        reason: &str,
+    ) -> Result<Option<ScheduledStart>> {
+        let _g = self.cmd.lock().await;
+        self.drop_schedule(device_id, reason).await
+    }
+
+    fn bed_uses(&self, device_id: &DeviceId) -> u64 {
+        self.lock_runtime().get(device_id).map_or(0, |r| r.bed_uses)
     }
 
     async fn spools(&self) -> Result<Vec<Spool>> {

@@ -4,6 +4,7 @@ mod checks;
 mod commands;
 mod config;
 mod demo;
+mod desktop;
 mod notify;
 mod serve;
 mod wiring;

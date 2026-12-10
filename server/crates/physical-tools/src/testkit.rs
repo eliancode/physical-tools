@@ -12,7 +12,7 @@ use physical_types::device::{DeviceInfo, DeviceKind, DeviceStatus, PrinterProfil
 use physical_types::event::Actor;
 use physical_types::filament::Spool;
 use physical_types::permissions::{AutoPermissions, PermissionMode};
-use physical_types::printing::{PrintRequest, PrintRequestState, PrintSummary};
+use physical_types::printing::{PrintRequest, PrintRequestState, PrintSummary, ScheduledStart};
 use physical_types::*;
 use physical_workers::{PresetFamily, Quality, SliceRequest, SliceResult, Slicer, WorkerError};
 use sha2::{Digest, Sha256};
@@ -172,6 +172,7 @@ impl DeviceLookup for FakeDevices {
 /// see exactly what a tool did.
 #[derive(Default)]
 pub struct FakePrintService {
+    pub scheduled: Mutex<Vec<ScheduledStart>>,
     pub requests: Mutex<Vec<PrintRequest>>,
     pub spools: Mutex<Vec<Spool>>,
     pub filed: Mutex<Vec<NewPrintRequest>>,
@@ -277,6 +278,13 @@ impl PrintService for FakePrintService {
         });
         Ok(QueueView {
             queue,
+            active: all
+                .iter()
+                .filter(|r| r.state == PrintRequestState::Running)
+                .cloned()
+                .collect(),
+            scheduled: self.scheduled.lock().unwrap().clone(),
+            on_printer: vec![],
             awaiting_review: all
                 .into_iter()
                 .filter(|r| r.state == PrintRequestState::AwaitingReview)
@@ -348,6 +356,58 @@ impl PrintService for FakePrintService {
             r.state = PrintRequestState::Running;
             r.clone()
         })
+    }
+    async fn start_request(
+        &self,
+        id: &PrintRequestId,
+        bed_clear: bool,
+        filament_loaded: bool,
+        level_bed: bool,
+    ) -> physical_printing::Result<PrintRequest> {
+        self.record(format!(
+            "start_request:{id}:bed={bed_clear}:filament={filament_loaded}:level={level_bed}"
+        ));
+        if let Some(why) = self.refuse_with.lock().unwrap().clone() {
+            return Err(PrintError::Refused(why));
+        }
+        self.with_request(id, |r| {
+            r.state = PrintRequestState::Running;
+            r.clone()
+        })
+    }
+    async fn schedule_start(
+        &self,
+        id: &PrintRequestId,
+        at: Ts,
+        bed_clear: bool,
+        filament_loaded: bool,
+        level_bed: bool,
+    ) -> physical_printing::Result<ScheduledStart> {
+        self.record(format!(
+            "schedule_start:{id}:bed={bed_clear}:filament={filament_loaded}"
+        ));
+        let device_id = self.with_request(id, |r| r.device_id.clone())?;
+        let start = ScheduledStart {
+            device_id,
+            request_id: id.clone(),
+            at,
+            level_bed,
+        };
+        self.scheduled.lock().unwrap().push(start.clone());
+        Ok(start)
+    }
+    async fn unschedule_start(
+        &self,
+        device_id: &DeviceId,
+        _reason: &str,
+    ) -> physical_printing::Result<Option<ScheduledStart>> {
+        self.record(format!("unschedule:{device_id}"));
+        let mut all = self.scheduled.lock().unwrap();
+        let at = all.iter().position(|s| &s.device_id == device_id);
+        Ok(at.map(|i| all.remove(i)))
+    }
+    fn bed_uses(&self, _device_id: &DeviceId) -> u64 {
+        0
     }
     async fn spools(&self) -> physical_printing::Result<Vec<Spool>> {
         Ok(self.spools.lock().unwrap().clone())
@@ -623,6 +683,8 @@ pub fn sample_input(f: &Fixture, tool: &str) -> serde_json::Value {
             json!({"request_id": first_request(), "bed_clear": true, "filament_loaded": true})
         }
         "cancel_print" | "withdraw_print_request" => json!({"request_id": first_request()}),
+        "queue_print" => json!({"request_id": first_request()}),
+        "unschedule_print" => json!({"device_id": "dev_one"}),
         "decline_print_request" => json!({"request_id": first_request(), "reason": "not now"}),
         "reorder_queue" => json!({"order": [first_request()]}),
         "add_spool" => json!({"material": "PETG", "color": "black", "initial_g": 1000}),

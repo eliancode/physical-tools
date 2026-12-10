@@ -5,7 +5,7 @@ use crate::device::{DeviceInfo, DeviceStatus, PrinterState};
 use crate::event::StoredEvent;
 use crate::filament::Spool;
 use crate::ids::*;
-use crate::printing::PrintRequest;
+use crate::printing::{PrintRequest, ScheduledStart};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -84,7 +84,16 @@ pub mod v1 {
     pub struct QueueView {
         /// Approved requests, in print order.
         pub queue: Vec<PrintRequest>,
+        /// Requests being sent to a printer or printing.
+        #[serde(default)]
+        pub active: Vec<PrintRequest>,
         pub awaiting_review: Vec<PrintRequest>,
+        /// Starts a person confirmed for later, at most one per printer.
+        #[serde(default)]
+        pub scheduled: Vec<ScheduledStart>,
+        /// Queued requests whose file is on their printer, so a person can start them on its screen.
+        #[serde(default)]
+        pub on_printer: Vec<PrintRequestId>,
     }
 
     /// Whether a printer can take a job, and what it is doing or would do next. From the print manager.

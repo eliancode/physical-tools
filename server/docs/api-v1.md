@@ -40,9 +40,13 @@ Two surfaces:
 
 ### Print requests and queue
 
-A print starts only through `POST /v1/devices/{id}/start-next`, and only with a body saying both `bed_clear: true` and
-`filament_loaded: true`; anything else is `422 confirmation_required`. `?level_bed=true` runs bed leveling first
+In this API a print starts only through `POST /v1/devices/{id}/start-next`, and only with a body saying both
+`bed_clear: true` and `filament_loaded: true`; anything else is `422 confirmation_required`. `?level_bed=true` runs bed leveling first
 (off by default). Agents file requests; a person approves them into the queue.
+
+Outside this API the server also starts prints from the agent tools, from a scheduled start and from the queue card's
+routes (`GET /viewer/queue?token=`, `POST /viewer/queue/start` and `/viewer/queue/unschedule`, only for the viewer
+app); see [safety.md](../../docs/safety.md).
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
@@ -50,7 +54,7 @@ A print starts only through `POST /v1/devices/{id}/start-next`, and only with a 
 | POST | `/v1/print-requests/{id}/approve` | | `PrintRequest` (joins the queue) |
 | POST | `/v1/print-requests/{id}/decline` | `{reason?}` (optional) | `PrintRequest` |
 | POST | `/v1/print-requests/{id}/cancel` | | `PrintRequest` (recorded as the person's action) |
-| GET | `/v1/queue` | | `{queue: [PrintRequest], awaiting_review: [PrintRequest]}` |
+| GET | `/v1/queue` | | `{queue: [PrintRequest], active: [PrintRequest], awaiting_review: [PrintRequest], scheduled: [ScheduledStart], on_printer: [id]}` |
 | POST | `/v1/queue/reorder` | `{order: [id, ...]}` | `204`; `422 duplicate_ids`; `409 refused` |
 | POST | `/v1/devices/{id}/start-next?level_bed=` | `{bed_clear, filament_loaded}` | `200` `PrintRequest`; `404` unknown device; `409 refused` |
 
@@ -104,8 +108,8 @@ One endpoint: `POST http://127.0.0.1:7878/mcp`. The minimal MCP "Streamable HTTP
 
 Tools (registered in `crates/physical-tools/src/tools/mod.rs`): `list_devices`, `printer_status`, `queue_status`,
 `list_filament`, `list_presets`, `cad_build`, `slice_model`, `file_print_request`, and the print-control and
-filament tools (`start_print`, `cancel_print`, `withdraw_print_request`, `decline_print_request`, `reorder_queue`,
-`add_spool`, `load_spool`, `remove_spool`). Each call is checked against `[permissions]` before it runs. Tools take
+filament tools (`queue_print`, `start_print`, `unschedule_print`, `cancel_print`, `withdraw_print_request`,
+`decline_print_request`, `reorder_queue`, `add_spool`, `load_spool`, `remove_spool`). Each call is checked against `[permissions]` before it runs. Tools take
 absolute paths inside the `roots` folders only.
 
 Resources: `resources/list` and `resources/read` work, but no resource is registered yet, so the list is empty.

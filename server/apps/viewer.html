@@ -68,6 +68,14 @@ button:hover{background:var(--color-background-secondary)}
 .sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
 .progress{font-size:12px;color:var(--color-text-secondary)}
 .error{font-size:12px;color:var(--color-text-danger);white-space:pre-wrap;word-break:break-word}
+.queue{display:flex;flex-direction:column;gap:8px;font-size:12px;min-width:0}
+.queue .muted{color:var(--color-text-secondary)}
+.queue h2{margin:0;font-size:13px;font-weight:600}
+.job{display:flex;gap:8px 12px;align-items:center;flex-wrap:wrap;border:1px solid var(--color-border-primary);border-radius:var(--border-radius-md);padding:8px 10px;min-width:0}
+.job .what{flex:1;min-width:180px;display:flex;flex-direction:column;gap:2px;word-break:break-word}
+.job .title{font-weight:600}
+.queue input[type=time]{font:inherit;color:inherit;background:var(--color-background-primary);border:1px solid var(--color-border-primary);border-radius:6px;padding:2px 6px}
+button:disabled{opacity:.45;cursor:default}
 body.full{height:100vh}
 body.full .wrap{height:100vh}
 body.full .view-wrap{flex:1;min-height:0}
@@ -78,7 +86,8 @@ body.full .view{flex:1;height:auto;min-height:200px}
 <div class="wrap" id="app">
   <div id="summary" class="summary" hidden></div>
   <div id="checks" class="checks" hidden></div>
-  <div class="view-wrap">
+  <div id="queue" class="queue" hidden></div>
+  <div class="view-wrap" id="viewWrap">
     <div id="view" class="view"></div>
     <button id="full" class="btn-full" type="button">Fullscreen</button>
   </div>
@@ -110,7 +119,8 @@ body.full .view{flex:1;height:auto;min-height:200px}
   var ui = {
     summary: $('summary'), checks: $('checks'), view: $('view'), full: $('full'),
     controls: $('controls'), prev: $('prev'), next: $('next'), slider: $('slider'),
-    layerLabel: $('layerLabel'), travel: $('travel'), progress: $('progress'), error: $('error')
+    layerLabel: $('layerLabel'), travel: $('travel'), progress: $('progress'), error: $('error'),
+    queue: $('queue'), viewWrap: $('viewWrap')
   };
   var TYPE_COLOR = { wall: 0xe0892f, infill: 0x3f7fc0, support: 0x59a14f, other: 0x8c8c8c, travel: 0x9a9a9a };
 
@@ -205,7 +215,10 @@ body.full .view{flex:1;height:auto;min-height:200px}
     if (method === 'ui/notifications/host-context-changed') {
       applyContext(params);
     } else if (method === 'ui/notifications/tool-result') {
-      ready.then(function () { showResult(params || {}); }, function () { /* error already shown */ });
+      var sc = (params && params.structuredContent) || {};
+      // The queue card draws without three.js.
+      if (sc.viewer && sc.viewer.kind === 'queue') showQueue(sc);
+      else ready.then(function () { showResult(params || {}); }, function () { /* error already shown */ });
     }
     // tool-input carries nothing the viewer needs before the result arrives
   }
@@ -604,6 +617,174 @@ body.full .view{flex:1;height:auto;min-height:200px}
     });
   }
 
+  // ---------- the print queue card ----------
+  // The server writes its address and the card's token here. The card talks to the server itself, because it is
+  // used after a print ends, when the thread that made it has usually stopped.
+  var QUEUE_URL = '__VIEWER_QUEUE_URL__';
+  var QUEUE_TOKEN = '__VIEWER_QUEUE_TOKEN__';
+  var queue = { data: null, live: false, shown: '', notBefore: '', sending: false, timer: null };
+
+  function readJson(r) {
+    return r.json().then(function (body) {
+      if (!r.ok) throw new Error(body.error || 'HTTP ' + r.status);
+      return body;
+    });
+  }
+
+  function takeQueue(data) {
+    queue.data = data;
+    queue.live = true;
+    renderQueue();
+  }
+
+  function refreshQueue() {
+    if (!QUEUE_TOKEN || queue.sending || document.hidden) return;
+    fetch(QUEUE_URL + '?' + new URLSearchParams({ token: QUEUE_TOKEN })).then(readJson).then(takeQueue, function () {
+      queue.live = false;
+      renderQueue();
+    });
+  }
+
+  function sendQueue(path, body) {
+    queue.sending = true;
+    showError('');
+    renderQueue();
+    body.token = QUEUE_TOKEN;
+    fetch(QUEUE_URL + path, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body)
+    }).then(readJson).then(function (data) {
+      queue.sending = false;
+      queue.notBefore = '';
+      takeQueue(data);
+    }, function (err) {
+      queue.sending = false;
+      showError(err);
+      renderQueue();
+      refreshQueue();
+    });
+  }
+
+  // The next time the clock shows `hh:mm`.
+  function nextTime(text) {
+    var m = /^(\d\d):(\d\d)/.exec(text || '');
+    if (!m) return null;
+    var d = new Date();
+    d.setHours(Number(m[1]), Number(m[2]), 0, 0);
+    if (d <= new Date()) d.setDate(d.getDate() + 1);
+    return d;
+  }
+
+  function when(date) {
+    var time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return date.toDateString() === new Date().toDateString() ? time : date.toLocaleDateString([], { weekday: 'short' }) + ' ' + time;
+  }
+
+  function minutes(s) {
+    var m = Math.ceil((s || 0) / 60);
+    return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min';
+  }
+
+  function jobRow(job, detail) {
+    var row = el('div', 'job'), what = el('div', 'what');
+    what.appendChild(el('span', 'title', job.title));
+    what.appendChild(el('span', 'muted', detail));
+    row.appendChild(what);
+    return row;
+  }
+
+  function button(text, disabled, onClick) {
+    var b = el('button', '', text);
+    b.type = 'button';
+    b.disabled = disabled;
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  function renderQueue() {
+    var data = queue.data;
+    // A poll that changes nothing must not rebuild the card under the person's cursor.
+    var shown = JSON.stringify([Object.assign({}, data, { now: null }), queue.live, queue.sending, queue.notBefore]);
+    if (shown === queue.shown) return;
+    queue.shown = shown;
+    var box = ui.queue;
+    box.textContent = '';
+    if (!data || !data.queue) {
+      box.appendChild(el('div', 'muted', QUEUE_TOKEN ? 'Reading the queue from the server…' : 'This server cannot start prints.'));
+      return;
+    }
+    var states = {}, names = {};
+    (data.printers || []).forEach(function (p) { states[p.device_id] = p.state; names[p.device_id] = p.name; });
+
+    (data.printing || []).forEach(function (job) {
+      box.appendChild(jobRow(job, 'printing on ' + (names[job.device_id] || job.device_id)));
+    });
+
+    box.appendChild(el('h2', '', data.queue.length ? 'Queue' : 'Nothing is queued'));
+    var at = nextTime(queue.notBefore);
+    data.queue.forEach(function (job) {
+      var state = states[job.device_id];
+      var detail = [minutes(job.time_s), job.material];
+      if (job.on_printer) detail.push('on the printer as ' + job.printer_file);
+      if (job.scheduled_for) detail.push('starts ' + when(new Date(job.scheduled_for)));
+      var row = jobRow(job, detail.join(' · '));
+      var inUse = state === 'preparing' || state === 'printing' || state === 'paused';
+      var ready = state === 'idle' || state === 'finished';
+      var off = !queue.live || queue.sending || inUse || (!at && !ready);
+      if (job.scheduled_for) {
+        row.appendChild(button('Don’t start it', !queue.live || queue.sending, function () {
+          sendQueue('/unschedule', { device_id: job.device_id });
+        }));
+      } else {
+        row.appendChild(button(at ? 'Bed is clear, print at ' + when(at) : 'Bed is clear, print now', off, function () {
+          var body = { request_id: job.request_id, bed_clear: true, filament_loaded: true };
+          var time = nextTime(queue.notBefore);
+          if (time) body.not_before = time.toISOString();
+          sendQueue('/start', body);
+        }));
+      }
+      box.appendChild(row);
+    });
+
+    if (data.queue.length && queue.live) {
+      var later = el('div', 'row');
+      later.appendChild(el('span', 'muted', 'Not before (optional)'));
+      var input = el('input');
+      input.type = 'time';
+      input.value = queue.notBefore;
+      input.setAttribute('aria-label', 'Do not print before');
+      input.addEventListener('change', function () { queue.notBefore = input.value; renderQueue(); });
+      later.appendChild(input);
+      box.appendChild(later);
+      box.appendChild(el('div', 'muted', 'Pressing a print button says the bed is clear and that print’s filament is loaded.'));
+    }
+    if (data.queue.length && !queue.live) {
+      box.appendChild(el('div', 'muted', 'The buttons work on the computer the server runs on.'));
+    }
+    var waiting = data.awaiting_review || [];
+    if (waiting.length) {
+      box.appendChild(el('div', 'muted', 'Not queued yet: ' + waiting.map(function (j) { return j.title; }).join(', ')));
+    }
+  }
+
+  function showQueue(result) {
+    loadGen++;
+    load = null;
+    showError('');
+    ui.summary.hidden = true;
+    ui.checks.hidden = true;
+    ui.controls.hidden = true;
+    ui.progress.hidden = true;
+    ui.viewWrap.hidden = true;
+    ui.queue.hidden = false;
+    // What the tool saw, until the server answers.
+    queue.data = result.queue ? result : null;
+    queue.live = false;
+    queue.shown = '';
+    renderQueue();
+    refreshQueue();
+    if (!queue.timer) queue.timer = setInterval(refreshQueue, 10000);
+  }
+
   // ---------- result handling ----------
   function setModeUI(kind) {
     ui.controls.hidden = kind !== 'gcode';
@@ -614,6 +795,8 @@ body.full .view{flex:1;height:auto;min-height:200px}
     load = null;
     showError('');
     ui.progress.hidden = true;
+    ui.queue.hidden = true;
+    ui.viewWrap.hidden = !!p.isError;
     try {
       if (p.isError) {
         disposeContent();

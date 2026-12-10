@@ -15,7 +15,7 @@
 use crate::device::{DeviceInfo, DeviceStatus};
 use crate::filament::Spool;
 use crate::ids::*;
-use crate::printing::{PrintRequest, PrintRequestState};
+use crate::printing::{PrintRequest, PrintRequestState, ScheduledStart};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -54,6 +54,18 @@ pub enum Event {
     /// The person changed the order of approved requests. `order` lists the request ids, first to print first.
     PrintQueueReordered {
         order: Vec<PrintRequestId>,
+    },
+
+    /// A person confirmed the bed is clear for a start later on. Replaces an earlier one for the same printer.
+    PrintStartScheduled {
+        start: ScheduledStart,
+    },
+    /// A scheduled start was dropped without starting. A start that happens needs no row: the request moving on
+    /// ends the schedule.
+    PrintStartUnscheduled {
+        device_id: DeviceId,
+        request_id: PrintRequestId,
+        reason: String,
     },
 
     // ---- filament -----------------------------------------------------------------------------------------

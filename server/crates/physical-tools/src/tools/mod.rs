@@ -2,7 +2,7 @@
 //!
 //! Reading and designing are open to the agent in the modes that grant them. Acting on a print is not: filing a
 //! request (`file_print_request`) needs `RequestPrint`; approving, reordering, withdrawing or declining requests
-//! share that capability. Starting or cancelling a real print needs `StartPrint`, which no mode grants. The server
+//! share that capability. Queueing, starting or cancelling a real print needs `StartPrint`, which no mode grants. The server
 //! config has to list it in `extra`, and T3 Code asks the person to approve each such call.
 
 mod briefing;
@@ -78,7 +78,9 @@ pub fn standard_registry(deps: ToolDeps) -> ToolRegistry {
         Arc::new(cad::CadBuild::new(&deps)),
         Arc::new(slice::SliceModel::new(&deps)),
         Arc::new(print::FilePrintRequest::new(&deps)),
+        Arc::new(manage::QueuePrint::new(&deps)),
         Arc::new(manage::StartPrint::new(&deps)),
+        Arc::new(manage::UnschedulePrint::new(&deps)),
         Arc::new(manage::CancelPrint::new(&deps)),
         Arc::new(manage::WithdrawPrintRequest::new(&deps)),
         Arc::new(manage::DeclinePrintRequest::new(&deps)),
@@ -142,7 +144,7 @@ mod tests {
     use physical_types::permissions::{Capability, PermissionMode};
 
     /// Every standard tool and the capability it must need, in name order. A new tool must be added here on purpose.
-    const EXPECTED: [(&str, Capability); 21] = [
+    const EXPECTED: [(&str, Capability); 23] = [
         ("add_spool", Capability::ManageFilament),
         ("cad_build", Capability::RunCad),
         ("cancel_print", Capability::StartPrint),
@@ -158,11 +160,13 @@ mod tests {
         ("preview_data", Capability::ReadWorkspace),
         ("printer_snapshot", Capability::Camera),
         ("printer_status", Capability::ReadDevices),
+        ("queue_print", Capability::StartPrint),
         ("queue_status", Capability::ReadDevices),
         ("remove_spool", Capability::ManageFilament),
         ("reorder_queue", Capability::RequestPrint),
         ("slice_model", Capability::Slice),
         ("start_print", Capability::StartPrint),
+        ("unschedule_print", Capability::RequestPrint),
         ("withdraw_print_request", Capability::RequestPrint),
     ];
 
@@ -189,7 +193,7 @@ mod tests {
         };
         assert_eq!(
             names(Capability::StartPrint),
-            ["cancel_print", "start_print"]
+            ["cancel_print", "queue_print", "start_print"]
         );
         assert_eq!(
             names(Capability::RequestPrint),
@@ -197,6 +201,7 @@ mod tests {
                 "decline_print_request",
                 "file_print_request",
                 "reorder_queue",
+                "unschedule_print",
                 "withdraw_print_request"
             ]
         );
@@ -239,7 +244,15 @@ mod tests {
                 "{name}"
             );
         }
-        assert!(r.get("queue_status").unwrap().meta().is_none());
+        for name in [
+            "queue_status",
+            "queue_print",
+            "start_print",
+            "unschedule_print",
+        ] {
+            assert!(r.get(name).unwrap().meta().is_some(), "{name}");
+        }
+        assert!(r.get("list_devices").unwrap().meta().is_none());
     }
 
     #[tokio::test]
@@ -289,7 +302,8 @@ mod tests {
         for call in &calls {
             assert!(
                 !(call.starts_with("approve")
-                    || call.starts_with("start_next")
+                    || call.starts_with("start_")
+                    || call.starts_with("schedule")
                     || call.starts_with("cancel")
                     || call.starts_with("reorder")
                     || call.starts_with("decline")),
@@ -392,7 +406,15 @@ mod tests {
         r.invoke(&ctx, "start_print", input).await.unwrap();
         assert_eq!(
             f.printing.called().last().map(String::as_str),
-            Some("start_next:dev_one:bed=true:filament=true:level=false")
+            Some(
+                format!(
+                    "start_request:{}:bed=true:filament=true:level=false",
+                    sample_input(&f, "start_print")["request_id"]
+                        .as_str()
+                        .unwrap()
+                )
+                .as_str()
+            )
         );
     }
 }

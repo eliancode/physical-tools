@@ -22,6 +22,9 @@ can be dropped. If you want to work on something listed, open an issue first so 
 ## Needs verification on hardware
 
 - Pause, resume and stop on a real Centauri Carbon 2 (upload, start and a complete print have been checked).
+- Starting a queued file on the CC2's own screen: that the screen lists uploaded files by name, and that the printer
+  then reports that name, which is how the server recognizes the print.
+- Whether the CC2 takes an upload while it still shows the previous print as finished.
 - Whether the CC2 driver's wire format for resume (method 1023) is right; it comes from protocol notes only.
 
 ## Open design questions
