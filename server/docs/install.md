@@ -72,7 +72,9 @@ Then `systemctl --user restart physical-server`. Check with `physical-server doc
 `start_print` takes `notify_thread_id`; when that print ends the server runs `t3 thread send <thread> <message>`. It
 needs T3 Code's command line, `~/.t3/bin/t3` (written by the desktop app; change it with `[notify] t3_cli = "..."` in
 `server.toml`). T3 Code has to be running to take the message; if it is not, the server retries every 30 s for a day.
-Check that the CLI works from the service's environment: `env -i HOME=$HOME ~/.t3/bin/t3 thread list <project id>`.
+The CLI must be able to write `~/.t3/userdata`, which the unit allows. Check it under the same restriction (a plain shell
+does not show a sandbox failure):
+`systemd-run --user --wait --pipe -p ProtectHome=read-only -p ReadWritePaths=$HOME/.t3/userdata ~/.t3/bin/t3 thread list <project id>`.
 Pending callbacks are in `print-callbacks.json` in the data dir. Why it works this way: [../../docs/agents.md](../../docs/agents.md#calling-the-agent-back-when-a-print-ends).
 
 ## Known weakness
