@@ -167,7 +167,11 @@ async fn read_response<R: AsyncBufRead + Unpin>(r: &mut R) -> io::Result<Respons
                 while !read_line(r).await?.is_empty() {}
                 break;
             }
-            if body.len() + size > MAX_RESPONSE_BODY {
+            if body
+                .len()
+                .checked_add(size)
+                .is_none_or(|n| n > MAX_RESPONSE_BODY)
+            {
                 return Err(invalid("response body too large"));
             }
             let start = body.len();

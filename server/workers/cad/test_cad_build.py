@@ -114,3 +114,10 @@ def test_timeout_is_enforced(tmp_path):
     assert code == 1
     assert data["ok"] is False
     assert "timed out" in data["error"]
+
+
+def test_degenerate_triangles_are_not_watertight():
+    import cad_build
+
+    degenerate = [((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))]
+    assert cad_build.mesh_is_watertight(degenerate) is False

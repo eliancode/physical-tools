@@ -20,6 +20,7 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
 use physical_types::api::v1::StreamMessage;
 use physical_types::device::DeviceStatus;
+use physical_types::event::Event;
 use std::time::Duration;
 use tokio::sync::{broadcast, mpsc};
 use tokio::task::JoinSet;
@@ -79,6 +80,7 @@ async fn close(socket: &mut WebSocket, code: u16, reason: &'static str) {
 /// Send every logged row after `*last` (in pages) and advance `*last`.
 async fn catch_up(s: &AppState, socket: &mut WebSocket, last: &mut i64) -> Result<(), Gone> {
     loop {
+        let before = *last;
         let rows = match s.events.read_all(*last, PAGE).await {
             Ok(rows) => rows,
             Err(e) => {
@@ -87,15 +89,18 @@ async fn catch_up(s: &AppState, socket: &mut WebSocket, last: &mut i64) -> Resul
                 return Err(Gone);
             }
         };
-        let n = rows.len();
-        for row in rows {
+        for row in &rows {
             if row.seq <= *last {
                 continue;
             }
             *last = row.seq;
-            send(socket, &StreamMessage::Event { event: row }).await?;
+            if matches!(row.event, Event::Unknown { .. }) {
+                tracing::debug!(seq = row.seq, "stream: skipping unknown event type");
+                continue;
+            }
+            send(socket, &StreamMessage::Event { event: row.clone() }).await?;
         }
-        if n < PAGE {
+        if rows.is_empty() || *last == before {
             return Ok(());
         }
     }
@@ -152,7 +157,9 @@ async fn serve(s: AppState, mut socket: WebSocket, after: i64) {
                 Ok(row) if row.seq <= last => {}
                 Ok(row) if row.seq == last + 1 => {
                     last = row.seq;
-                    if send(&mut socket, &StreamMessage::Event { event: row }).await.is_err() {
+                    if matches!(row.event, Event::Unknown { .. }) {
+                        tracing::debug!(seq = row.seq, "stream: skipping unknown event type");
+                    } else if send(&mut socket, &StreamMessage::Event { event: row }).await.is_err() {
                         return;
                     }
                 }

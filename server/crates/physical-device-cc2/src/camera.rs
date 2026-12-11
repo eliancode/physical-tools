@@ -27,6 +27,7 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
 fn part_length(head: &[u8]) -> Option<usize> {
     let text = String::from_utf8_lossy(head).to_ascii_lowercase();
     text.lines()
+        .rev()
         .find_map(|l| l.strip_prefix("content-length:"))
         .and_then(|v| v.trim().parse().ok())
 }
@@ -172,6 +173,13 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(got.as_ref(), jpeg().as_slice());
+    }
+
+    #[test]
+    fn part_length_uses_last_content_length_header() {
+        let head =
+            b"HTTP/1.1 200 OK\r\nContent-Length: 99999\r\n\r\n--frame\r\nContent-Length: 10\r\n\r\n";
+        assert_eq!(part_length(head), Some(10));
     }
 
     #[tokio::test]

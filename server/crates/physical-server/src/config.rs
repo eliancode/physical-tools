@@ -294,6 +294,25 @@ impl Config {
         {
             *p = expand_home(p);
         }
+        for d in &mut self.devices {
+            if let Some(obj) = d.config.as_object_mut()
+                && let Some(val) = obj.get_mut("access_code_file")
+                && let Some(raw) = val.as_str()
+            {
+                let expanded = expand_home(Path::new(raw));
+                *val = serde_json::Value::String(expanded.display().to_string());
+            }
+        }
+        for p in &mut self.plugins {
+            if let Some(dir) = &mut p.working_dir {
+                *dir = expand_home(dir);
+            }
+            if let Some(first) = p.command.first_mut()
+                && (first == "~" || first.starts_with("~/"))
+            {
+                *first = expand_home(Path::new(first)).display().to_string();
+            }
+        }
         self.validate()
     }
 
@@ -561,5 +580,35 @@ mod tests {
         let l = load(Some(&file)).unwrap();
         assert!(l.from_file);
         assert_eq!(l.config.listen.port(), 7979);
+    }
+
+    #[test]
+    fn expands_home_in_device_access_code_file_and_plugins() {
+        let c = parse(
+            r#"
+            [[devices]]
+            id = "cc2"
+            driver = "elegoo-cc2"
+            [devices.config]
+            host = "192.168.1.50"
+            access_code_file = "~/.config/physical-tools/cc2-access-code"
+
+            [[plugins]]
+            id = "acme"
+            command = ["~/bin/acme", "--flag"]
+            working_dir = "~/work"
+            "#,
+        )
+        .unwrap();
+        let code_file = c.devices[0].config["access_code_file"].as_str().unwrap();
+        assert!(
+            !code_file.starts_with('~')
+                && code_file.ends_with(".config/physical-tools/cc2-access-code"),
+            "{code_file}"
+        );
+        assert!(!c.plugins[0].command[0].starts_with('~'));
+        assert!(c.plugins[0].command[0].ends_with("bin/acme"));
+        let wd = c.plugins[0].working_dir.as_ref().unwrap();
+        assert!(wd.is_absolute() && wd.ends_with("work"), "{wd:?}");
     }
 }

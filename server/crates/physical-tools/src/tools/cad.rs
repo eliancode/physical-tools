@@ -100,6 +100,20 @@ fn last_json_line(stdout: &str) -> Option<Value> {
     serde_json::from_str(line.trim()).ok()
 }
 
+#[cfg(unix)]
+fn kill_group(pid: Option<u32>) {
+    let Some(pid) = pid.and_then(|p| i32::try_from(p).ok()).filter(|p| *p > 1) else {
+        return;
+    };
+    // SAFETY: kill(2) with a negative pid signals the child's process group (created with process_group(0)).
+    unsafe {
+        libc::kill(-pid, libc::SIGKILL);
+    }
+}
+
+#[cfg(not(unix))]
+fn kill_group(_pid: Option<u32>) {}
+
 #[async_trait]
 impl Tool for CadBuild {
     fn name(&self) -> &str {
@@ -173,7 +187,9 @@ impl Tool for CadBuild {
             .arg("--source")
             .arg(&source)
             .arg("--out-dir")
-            .arg(out_dir);
+            .arg(out_dir)
+            .arg("--timeout-s")
+            .arg(self.timeout.as_secs().max(1).to_string());
         if let Some(name) = &input.name {
             cmd.arg("--name").arg(name);
         }
@@ -181,6 +197,8 @@ impl Tool for CadBuild {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        #[cfg(unix)]
+        cmd.process_group(0);
 
         let child = cmd.spawn().map_err(|e| {
             ToolError::Failed(format!(
@@ -189,10 +207,12 @@ impl Tool for CadBuild {
                 self.cad.python.display()
             ))
         })?;
+        let pid = child.id();
 
         // Dropping the future (on timeout) drops the child, and `kill_on_drop` kills it.
         let output = match tokio::time::timeout(self.timeout, child.wait_with_output()).await {
             Err(_) => {
+                kill_group(pid);
                 return Err(ToolError::Failed(format!(
                     "The CAD build ran longer than {} s and was killed. Check the source for a very slow \
                      operation (a large fillet or boolean on many faces, a huge loop) and simplify it.",
@@ -293,7 +313,7 @@ mod tests {
         let script = fake_worker(
             f.dir.path(),
             &format!(
-                "echo 'building' >&2\ncat <<'EOF'\n{}\nEOF",
+                "case \" $* \" in *\" --timeout-s 180 \"*) ;; *) echo \"missing --timeout-s 180: $*\" >&2; exit 2 ;; esac\necho 'building' >&2\ncat <<'EOF'\n{}\nEOF",
                 success_json(&f)
             ),
         );

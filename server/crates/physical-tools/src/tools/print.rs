@@ -384,11 +384,12 @@ impl Tool for FilePrintRequest {
             .get(&req.gcode.sha256)
             .await
             .map_err(|e| failed("Could not read the filed G-code back", e))?;
-        let report = physical_gcode::analyze(
-            &String::from_utf8_lossy(&bytes),
-            &profile,
-            &req.summary.material,
-        );
+        let material = req.summary.material.clone();
+        let report = tokio::task::spawn_blocking(move || {
+            physical_gcode::analyze(&String::from_utf8_lossy(&bytes), &profile, &material)
+        })
+        .await
+        .map_err(|e| failed("G-code analysis did not finish", e))?;
         let checks: Vec<Value> = report
             .checks
             .iter()

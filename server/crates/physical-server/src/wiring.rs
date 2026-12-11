@@ -176,6 +176,7 @@ fn card_token(data_dir: &Path) -> anyhow::Result<String> {
     let path = data_dir.join("viewer-token");
     if let Ok(token) = std::fs::read_to_string(&path)
         && token.trim().len() == 64
+        && token.trim().bytes().all(|b| b.is_ascii_hexdigit())
     {
         return Ok(token.trim().to_string());
     }

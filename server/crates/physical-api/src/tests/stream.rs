@@ -193,3 +193,42 @@ async fn bad_stream_requests_get_json_errors() {
     assert!(r.status.is_client_error());
     assert_eq!(r.json()["code"], "websocket_required");
 }
+
+#[tokio::test]
+async fn unknown_events_are_skipped_without_dropping_the_stream() {
+    let h = Harness::new();
+    log(&h, 1).await;
+    h.fakes
+        .events
+        .append(
+            &StreamId::Server,
+            vec![Event::Unknown {
+                type_name: "from_the_future".into(),
+                v: 2,
+                data: serde_json::json!({"type": "from_the_future"}),
+            }],
+        )
+        .await
+        .unwrap();
+    log(&h, 1).await;
+    let base = serve(&h).await;
+    let mut ws = connect(&base, 0).await;
+    assert_eq!(next_seq(&mut ws).await, 1);
+    assert_eq!(next_seq(&mut ws).await, 3);
+
+    // Also skips unknown events arriving live without closing the socket.
+    h.fakes
+        .events
+        .append(
+            &StreamId::Server,
+            vec![Event::Unknown {
+                type_name: "from_the_future".into(),
+                v: 2,
+                data: serde_json::json!({"type": "from_the_future"}),
+            }],
+        )
+        .await
+        .unwrap();
+    log(&h, 1).await;
+    assert_eq!(next_seq(&mut ws).await, 5);
+}

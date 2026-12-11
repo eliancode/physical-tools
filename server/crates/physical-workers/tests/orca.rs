@@ -277,7 +277,7 @@ async fn a_missing_binary_is_unavailable_with_how_to_install_it() {
             assert_eq!(name, "orca");
             assert!(why.contains("does not exist"), "{why}");
             assert!(
-                why.contains("AppImage") && why.contains("slicer.orca"),
+                why.contains("AppImage") && why.contains("slicer.orca_path"),
                 "{why}"
             );
         }

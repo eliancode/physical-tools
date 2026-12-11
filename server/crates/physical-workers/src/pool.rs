@@ -41,7 +41,11 @@ impl Default for PoolConfig {
 }
 
 type Reply = Result<Value>;
-type Pending = Mutex<HashMap<u64, oneshot::Sender<Reply>>>;
+enum PendingState {
+    Open(HashMap<u64, oneshot::Sender<Reply>>),
+    Closed(String),
+}
+type Pending = Mutex<PendingState>;
 
 /// One running child.
 struct Proc {
@@ -210,7 +214,7 @@ fn spawn(w: &Arc<Worker>) -> Result<Proc> {
     let stderr = child.stderr.take().expect("stderr is piped");
     tracing::info!(worker = %name, ?pid, "worker started");
 
-    let pending: Arc<Pending> = Arc::default();
+    let pending: Arc<Pending> = Arc::new(Mutex::new(PendingState::Open(HashMap::new())));
     let alive = Arc::new(AtomicBool::new(true));
     let killed = Arc::new(AtomicBool::new(false));
     let tail: Arc<Mutex<VecDeque<String>>> = Arc::default();
@@ -287,7 +291,11 @@ async fn read_replies(mut cx: ReaderCtx) {
                 Ok(v.get("result").cloned().unwrap_or(Value::Null))
             }
         };
-        match lock(&cx.pending).remove(&id) {
+        let tx = match &mut *lock(&cx.pending) {
+            PendingState::Open(map) => map.remove(&id),
+            PendingState::Closed(_) => None,
+        };
+        match tx {
             Some(tx) => {
                 let _ = tx.send(reply);
             }
@@ -325,7 +333,12 @@ async fn read_replies(mut cx: ReaderCtx) {
     } else {
         tracing::warn!(worker = %cx.name, "{why}");
     }
-    for (_, tx) in lock(&cx.pending).drain() {
+    let waiting =
+        match std::mem::replace(&mut *lock(&cx.pending), PendingState::Closed(why.clone())) {
+            PendingState::Open(map) => map,
+            PendingState::Closed(_) => HashMap::new(),
+        };
+    for (_, tx) in waiting {
         let _ = tx.send(Err(WorkerError::Crashed(why.clone())));
     }
 }
@@ -356,7 +369,14 @@ impl WorkerCaller for WorkerPool {
 
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
-        lock(&proc.pending).insert(id, tx);
+        match &mut *lock(&proc.pending) {
+            PendingState::Open(map) => {
+                map.insert(id, tx);
+            }
+            PendingState::Closed(why) => {
+                return Err(WorkerError::Crashed(why.clone()));
+            }
+        }
         let mut line = json!({"id": id, "method": method, "params": params}).to_string();
         line.push('\n');
         let written = tokio::time::timeout_at(deadline, async {
@@ -368,13 +388,17 @@ impl WorkerCaller for WorkerPool {
         match written {
             Ok(Ok(())) => {}
             Ok(Err(e)) => {
-                lock(&proc.pending).remove(&id);
+                if let PendingState::Open(map) = &mut *lock(&proc.pending) {
+                    map.remove(&id);
+                }
                 return Err(WorkerError::Crashed(format!(
                     "could not send the request to worker {worker}: {e}"
                 )));
             }
             Err(_) => {
-                lock(&proc.pending).remove(&id);
+                if let PendingState::Open(map) = &mut *lock(&proc.pending) {
+                    map.remove(&id);
+                }
                 proc.kill();
                 return Err(WorkerError::Timeout(timeout));
             }
@@ -386,7 +410,9 @@ impl WorkerCaller for WorkerPool {
                 "worker {worker} went away without replying"
             ))),
             Err(_) => {
-                lock(&proc.pending).remove(&id);
+                if let PendingState::Open(map) = &mut *lock(&proc.pending) {
+                    map.remove(&id);
+                }
                 tracing::warn!(
                     worker,
                     method,

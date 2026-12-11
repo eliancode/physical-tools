@@ -246,7 +246,7 @@ impl Parser {
 
     /// Handle one line. Returns false at the end-of-print marker.
     fn line(&mut self, line: &str) -> bool {
-        let t = line.trim();
+        let t = line.trim().trim_start_matches('\u{FEFF}');
         if let Some(comment) = t.strip_prefix(';') {
             return self.comment(comment.trim());
         }
@@ -258,16 +258,19 @@ impl Parser {
         let Some(cmd) = tokens.next() else {
             return true;
         };
-        let (letter, number) = cmd.split_at(1);
-        let number = number.parse::<u32>().ok();
-        match (letter, number) {
-            ("G", Some(0..=3)) => {
+        let mut chars = cmd.chars();
+        let Some(letter) = chars.next() else {
+            return true;
+        };
+        let number = chars.as_str().parse::<u32>().ok();
+        match (letter.to_ascii_uppercase(), number) {
+            ('G', Some(0..=3)) => {
                 let w = words(tokens);
                 self.motion(w);
             }
-            ("G", Some(90)) => self.abs_xyz = true,
-            ("G", Some(91)) => self.abs_xyz = false,
-            ("G", Some(92)) => {
+            ('G', Some(90)) => self.abs_xyz = true,
+            ('G', Some(91)) => self.abs_xyz = false,
+            ('G', Some(92)) => {
                 let w = words(tokens);
                 let any = w.x.is_some() || w.y.is_some() || w.z.is_some() || w.e.is_some();
                 if !any || w.x.is_some() {
@@ -283,8 +286,8 @@ impl Parser {
                     self.e = w.e.unwrap_or(0.0);
                 }
             }
-            ("M", Some(82)) => self.abs_e = true,
-            ("M", Some(83)) => self.abs_e = false,
+            ('M', Some(82)) => self.abs_e = true,
+            ('M', Some(83)) => self.abs_e = false,
             _ => {}
         }
         true

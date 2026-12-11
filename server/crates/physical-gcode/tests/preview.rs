@@ -233,6 +233,14 @@ G1 X30 E1
     assert!((layers[1].z - 0.4).abs() < 1e-9);
 }
 
+#[test]
+fn non_ascii_lines_and_bom_do_not_panic() {
+    let g = "\u{FEFF}g90\nm83\nü_unknown\ng1 Z0.2\ng1 X10 Y0 E1\n";
+    let layers = parse_gcode_layers(g);
+    assert_eq!(layers.len(), 1);
+    assert_eq!(layers[0].paths[0].pts, vec![[0.0, 0.0], [10.0, 0.0]]);
+}
+
 fn cube_triangles() -> Vec<[[f32; 3]; 3]> {
     let c = |i: usize| -> [f32; 3] {
         [

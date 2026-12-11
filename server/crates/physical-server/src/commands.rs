@@ -174,7 +174,30 @@ pub fn doctor(config_path: Option<&Path>) -> anyhow::Result<bool> {
             cfg.plugins.len()
         ),
     );
+    line("ok", "permissions", &format_permissions(cfg));
     Ok(ok)
+}
+
+fn format_permissions(cfg: &config::Config) -> String {
+    let p = cfg.permissions();
+    let mode = serde_json::to_value(p.mode)
+        .ok()
+        .and_then(|v| v.as_str().map(String::from))
+        .unwrap_or_else(|| format!("{:?}", p.mode));
+    if p.extra.is_empty() {
+        format!("mode = {mode}")
+    } else {
+        let extra: Vec<String> = p
+            .extra
+            .iter()
+            .filter_map(|c| {
+                serde_json::to_value(c)
+                    .ok()
+                    .and_then(|v| v.as_str().map(String::from))
+            })
+            .collect();
+        format!("mode = {mode}, extra = {}", extra.join(", "))
+    }
 }
 
 /// Print the JSON Schema of the client-facing types (for generating the Swift and TypeScript types).

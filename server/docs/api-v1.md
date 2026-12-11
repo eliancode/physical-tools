@@ -56,7 +56,7 @@ app); see [safety.md](../../docs/safety.md).
 | POST | `/v1/print-requests/{id}/cancel` | | `PrintRequest` (recorded as the person's action) |
 | GET | `/v1/queue` | | `{queue: [PrintRequest], active: [PrintRequest], awaiting_review: [PrintRequest], scheduled: [ScheduledStart], on_printer: [id]}` |
 | POST | `/v1/queue/reorder` | `{order: [id, ...]}` | `204`; `422 duplicate_ids`; `409 refused` |
-| POST | `/v1/devices/{id}/start-next?level_bed=` | `{bed_clear, filament_loaded}` | `200` `PrintRequest`; `404` unknown device; `409 refused` |
+| POST | `/v1/devices/{id}/start-next?level_bed=` | `{bed_clear, filament_loaded, level_bed?}` | `200` `PrintRequest`; `404` unknown device; `409 refused` |
 
 ### Filament
 
@@ -106,12 +106,12 @@ One endpoint: `POST http://127.0.0.1:7878/mcp`. The minimal MCP "Streamable HTTP
 - Tool results are text plus `structuredContent`. A refused call says which permission mode or capability would allow it
   and does nothing. Tool errors are readable messages, not transport errors.
 
-Tools (registered in `crates/physical-tools/src/tools/mod.rs`): `list_devices`, `printer_status`, `queue_status`,
-`list_filament`, `list_presets`, `cad_build`, `slice_model`, `file_print_request`, and the print-control and
-filament tools (`queue_print`, `start_print`, `unschedule_print`, `cancel_print`, `withdraw_print_request`,
-`decline_print_request`, `reorder_queue`, `add_spool`, `load_spool`, `remove_spool`). Each call is checked against `[permissions]` before it runs. Tools take
-absolute paths inside the `roots` folders only.
+Tools (registered in `crates/physical-tools/src/tools/mod.rs`): `physical_briefing`, `list_devices`, `printer_status`,
+`printer_snapshot`, `queue_status`, `list_filament`, `list_presets`, `cad_build`, `slice_model`, `file_print_request`,
+`preview_data` (app-only), the print-control and filament tools (`queue_print`, `start_print`, `unschedule_print`,
+`cancel_print`, `withdraw_print_request`, `decline_print_request`, `reorder_queue`, `add_spool`, `load_spool`,
+`remove_spool`), and feedback (`file_feedback`, `list_feedback`). Each call is checked against `[permissions]` before it
+runs. Tools take absolute paths inside the `roots` folders only.
 
-Resources: `resources/list` and `resources/read` work, but no resource is registered yet, so the list is empty.
-Tool results carry `_meta.ui.resourceUri = "ui://physical/viewer"` (the 3D viewer MCP App, the source is
-`apps/viewer.html`). That resource is not served yet, so T3 Code has nothing to show under those calls.
+Resources: `resources/list` and `resources/read` serve `ui://physical/viewer` (the 3D viewer and queue-card MCP App,
+from `apps/viewer.html`). Viewer tools carry `_meta.ui.resourceUri = "ui://physical/viewer"`.

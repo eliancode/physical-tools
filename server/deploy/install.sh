@@ -190,12 +190,14 @@ elif [ "$DRY" -eq 1 ]; then
   say "[dry-run] would write the access code from printer.env to $ACCESS_CODE_FILE (mode 600, value not shown)"
 else
   mkdir -p "$CONF_DIR"
+  old_umask="$(umask)"
   umask 077
   TMP_CLEAN="$(mktemp "$CONF_DIR/.cc2.XXXXXX")"
   printf '%s\n' "$(env_value PHYSICAL_PRINTER_ACCESS_CODE)" > "$TMP_CLEAN"
   chmod 600 "$TMP_CLEAN"
   mv -f "$TMP_CLEAN" "$ACCESS_CODE_FILE"
   TMP_CLEAN=""
+  umask "$old_umask"
   say "wrote $ACCESS_CODE_FILE (mode 600)"
 fi
 
@@ -210,7 +212,12 @@ else
   systemctl --user daemon-reload
 fi
 if [ "$ENABLE" -eq 1 ]; then
-  run systemctl --user enable --now "$UNIT"
+  if systemctl --user is-active --quiet "$UNIT" 2>/dev/null; then
+    run systemctl --user enable "$UNIT"
+    run systemctl --user restart "$UNIT"
+  else
+    run systemctl --user enable --now "$UNIT"
+  fi
 else
   say "not enabled or started (pass --enable to do that)"
   if systemctl --user is-active --quiet "$UNIT" 2>/dev/null; then

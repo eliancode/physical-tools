@@ -93,19 +93,13 @@ pub fn tailscale_ipv4() -> Result<std::net::Ipv4Addr, String> {
 
 /// Tools the server shells out to. Missing ones are warnings: the server runs, the features that need them do not.
 pub fn tools(config: &Config) -> Vec<Check> {
-    let mut out = Vec::new();
+    let mut out = vec![orca(config)];
     let mut tool = |name: &'static str, configured: Option<&Path>, names: &[&str], what: &str| {
         out.push(match locate(configured, names) {
             Ok(p) => Check::new(Level::Ok, name, p.display().to_string()),
             Err(e) => Check::new(Level::Warn, name, format!("{e} ({what})")),
         });
     };
-    tool(
-        "orca",
-        config.slicer.orca_path.as_deref(),
-        &["orca-slicer", "OrcaSlicer", "orcaslicer"],
-        "slicing unavailable",
-    );
     tool("python3", None, &["python3"], "Python workers unavailable");
     out.push(roots(config));
     out.push(cad_worker(config));
@@ -131,6 +125,24 @@ pub fn tools(config: &Config) -> Vec<Check> {
         ),
     });
     out
+}
+
+/// OrcaSlicer, using the same search as the slicer itself (`slicer.orca_path`, `~/Applications/OrcaSlicer*.AppImage`,
+/// then `PATH`).
+fn orca(config: &Config) -> Check {
+    let cfg = physical_workers::OrcaConfig {
+        binary: config.slicer.orca_path.clone(),
+        ..Default::default()
+    };
+    match physical_workers::find_binary(&cfg) {
+        Ok(p) if is_executable(&p) => Check::new(Level::Ok, "orca", p.display().to_string()),
+        Ok(p) => Check::new(
+            Level::Warn,
+            "orca",
+            format!("{} is not executable (slicing unavailable)", p.display()),
+        ),
+        Err(e) => Check::new(Level::Warn, "orca", format!("{e} (slicing unavailable)")),
+    }
 }
 
 /// `cad_build` needs the worker's python and script. Missing ones only disable that tool.
@@ -235,5 +247,19 @@ mod tests {
             .find(|c| c.name == "cad")
             .unwrap();
         assert_eq!(cad.level, Level::Ok);
+    }
+
+    #[test]
+    fn non_executable_configured_orca_is_a_warning() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = dir.path().join("OrcaSlicer.AppImage");
+        std::fs::write(&fake, b"not executable").unwrap();
+        let config = parse(&format!("[slicer]\norca_path = \"{}\"\n", fake.display())).unwrap();
+        let check = tools(&config)
+            .into_iter()
+            .find(|c| c.name == "orca")
+            .unwrap();
+        assert_eq!(check.level, Level::Warn);
+        assert!(check.detail.contains("not executable"), "{}", check.detail);
     }
 }

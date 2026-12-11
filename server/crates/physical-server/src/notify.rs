@@ -134,11 +134,16 @@ impl Notifier {
                 tokio::select! {
                     msg = rx.recv() => match msg {
                         Ok(row) => {
-                            if let Event::PrintRequestMoved { request_id, to, by, .. } = row.event
+                            if let Event::PrintRequestMoved {
+                                request_id,
+                                to,
+                                reason,
+                                by,
+                            } = row.event
                                 && matches!(row.stream, StreamId::PrintRequest(_))
                                 && to.is_terminal()
                             {
-                                me.pass(Some((request_id, to, by))).await;
+                                me.pass(Some((request_id, to, reason, by))).await;
                             }
                         }
                         // Events were missed: look at every watched request.
@@ -153,8 +158,11 @@ impl Notifier {
 
     /// One look: note the watched requests that ended, then deliver what is waiting. `ended` is the ending the
     /// event feed just reported, which also says who caused it.
-    async fn pass(&self, ended: Option<(PrintRequestId, PrintRequestState, Actor)>) {
-        if let Some((id, to, by)) = &ended
+    async fn pass(
+        &self,
+        ended: Option<(PrintRequestId, PrintRequestState, Option<String>, Actor)>,
+    ) {
+        if let Some((id, to, _, by)) = &ended
             && *to == PrintRequestState::Cancelled
             && *by == Actor::Agent
         {
@@ -172,15 +180,27 @@ impl Notifier {
             .collect();
         for id in open {
             match self.printing.get(&PrintRequestId::from(id.as_str())).await {
-                Ok(req) if req.state.is_terminal() => {
-                    let message = ended_message(&req);
-                    let mut w = self.lock();
-                    if let Some(watch) = w.get_mut(&id) {
-                        watch.message = Some(message);
+                Ok(mut req) => {
+                    // The event log broadcasts before the print manager finishes applying the row,
+                    // so overlay the terminal move we just heard if the projection has not caught up yet.
+                    if let Some((ended_id, to, reason, _)) = &ended
+                        && ended_id.as_str() == id
+                        && !req.state.is_terminal()
+                    {
+                        req.state = *to;
+                        if *to != PrintRequestState::Done {
+                            req.reason = reason.clone();
+                        }
                     }
-                    self.save(&w);
+                    if req.state.is_terminal() {
+                        let message = ended_message(&req);
+                        let mut w = self.lock();
+                        if let Some(watch) = w.get_mut(&id) {
+                            watch.message = Some(message);
+                        }
+                        self.save(&w);
+                    }
                 }
-                Ok(_) => {}
                 Err(physical_printing::PrintError::NotFound(_)) => {
                     let mut w = self.lock();
                     w.remove(&id);
@@ -360,6 +380,7 @@ mod tests {
         n.pass(Some((
             id.clone(),
             PrintRequestState::Cancelled,
+            None,
             Actor::Person,
         )))
         .await;
@@ -372,12 +393,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn delivers_immediately_even_before_projection_catches_up() {
+        let (n, rec, printing, _d) = setup();
+        let id = running(&printing);
+        n.register(&id, "thread-1").unwrap();
+        // Do NOT mutate `printing`: simulate the event broadcast arriving before `State::apply`.
+        n.pass(Some((
+            id.clone(),
+            PrintRequestState::Failed,
+            Some("filament runout".into()),
+            Actor::System,
+        )))
+        .await;
+        let sent = rec.sent.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert!(sent[0].1.contains("FAILED") && sent[0].1.contains("filament runout"));
+        assert!(n.snapshot().is_empty());
+    }
+
+    #[tokio::test]
     async fn a_print_the_agent_cancelled_itself_sends_nothing() {
         let (n, rec, printing, _d) = setup();
         let id = running(&printing);
         n.register(&id, "thread-1").unwrap();
         printing.cancel(&id, Actor::Agent).await.unwrap();
-        n.pass(Some((id, PrintRequestState::Cancelled, Actor::Agent)))
+        n.pass(Some((id, PrintRequestState::Cancelled, None, Actor::Agent)))
             .await;
         assert!(rec.sent.lock().unwrap().is_empty());
         assert!(n.snapshot().is_empty());

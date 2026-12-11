@@ -142,7 +142,7 @@ def mesh_is_watertight(triangles) -> bool:
             if u == v:
                 continue  # degenerate edge
             edges[(u, v) if u < v else (v, u)] += 1
-    return all(n == 2 for n in edges.values())
+    return bool(edges) and all(n == 2 for n in edges.values())
 
 
 def measure(shape, stl_path: Path, name: str, step_path: Path):

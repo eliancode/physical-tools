@@ -332,6 +332,15 @@ async fn start_next_needs_both_confirmations() {
     .await
     .assert_error(StatusCode::CONFLICT, "refused");
     assert!(h.fakes.printing.last_start().unwrap().3);
+
+    // `level_bed` in the JSON body is also honored
+    h.post(
+        uri,
+        json!({"bed_clear": true, "filament_loaded": true, "level_bed": true}),
+    )
+    .await
+    .assert_error(StatusCode::CONFLICT, "refused");
+    assert!(h.fakes.printing.last_start().unwrap().3);
 }
 
 #[tokio::test]

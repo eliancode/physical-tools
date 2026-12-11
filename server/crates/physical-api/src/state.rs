@@ -50,8 +50,8 @@ fn is_binary_stl(b: &[u8]) -> bool {
     if b.len() < 84 {
         return false;
     }
-    let n = u32::from_le_bytes([b[80], b[81], b[82], b[83]]) as usize;
-    n > 0 && b.len() == 84 + n * 50
+    let n = u32::from_le_bytes([b[80], b[81], b[82], b[83]]) as u64;
+    n > 0 && b.len() as u64 == 84 + n * 50
 }
 
 fn looks_like_gcode(t: &str) -> bool {

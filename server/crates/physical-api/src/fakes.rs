@@ -495,6 +495,9 @@ impl PrintService for FakePrinting {
         device_id: Option<DeviceId>,
     ) -> physical_printing::Result<()> {
         let mut inner = lock(&self.inner);
+        if !inner.spools.iter().any(|s| &s.id == spool_id) {
+            return Err(PrintError::NotFound(format!("spool {spool_id}")));
+        }
         if let Some(d) = &device_id {
             for s in inner
                 .spools
@@ -508,7 +511,7 @@ impl PrintService for FakePrinting {
             .spools
             .iter_mut()
             .find(|s| &s.id == spool_id)
-            .ok_or_else(|| PrintError::NotFound(format!("spool {spool_id}")))?;
+            .expect("spool existence checked above");
         spool.loaded_in = device_id;
         Ok(())
     }

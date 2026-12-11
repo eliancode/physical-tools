@@ -469,3 +469,18 @@ fn absolute_extrusion_with_resets_is_read() {
     assert!((r.extruded_mm - 1.5).abs() < 1e-3, "{}", r.extruded_mm);
     assert!((r.bounds_mm[3] - 40.0).abs() < 1e-3);
 }
+
+#[test]
+fn m107_for_auxiliary_fan_does_not_turn_off_part_fan() {
+    let text = GOOD.replace("M106 S255\n", "M106 S255\nM107 P2\nM107 P3\n");
+    let r = run(&text);
+    assert!(r.passed(), "{:#?}", r.failures().collect::<Vec<_>>());
+}
+
+#[test]
+fn non_finite_gcode_words_are_ignored() {
+    let text = GOOD.replace("M106 S255\n", "M106 S255\nM104 SNaN\nG1 XNaN Yinf\n");
+    let r = run(&text);
+    assert!(r.passed(), "{:#?}", r.failures().collect::<Vec<_>>());
+    assert!(r.bounds_mm.iter().all(|v| v.is_finite()));
+}

@@ -434,11 +434,22 @@ impl PrintService for FakePrintService {
     ) -> physical_printing::Result<()> {
         self.record("load_spool");
         let mut spools = self.spools.lock().unwrap();
+        if !spools.iter().any(|s| &s.id == id) {
+            return Err(PrintError::NotFound(id.to_string()));
+        }
+        if let Some(d) = &device {
+            for s in spools
+                .iter_mut()
+                .filter(|s| s.loaded_in.as_ref() == Some(d))
+            {
+                s.loaded_in = None;
+            }
+        }
         let spool = spools
             .iter_mut()
             .find(|s| &s.id == id)
-            .ok_or_else(|| PrintError::NotFound(id.to_string()))?;
-        spool.loaded_in = Some(device.unwrap_or_else(|| DeviceId::from("dev_one")));
+            .expect("spool existence checked above");
+        spool.loaded_in = device;
         Ok(())
     }
     async fn remove_spool(&self, id: &SpoolId) -> physical_printing::Result<()> {

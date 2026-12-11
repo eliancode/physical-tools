@@ -205,15 +205,15 @@ impl PrintManager {
         const PAGE: usize = 1000;
         let mut state = State::default();
         loop {
+            let before = state.applied_seq;
             let rows = store
                 .read_all(state.applied_seq, PAGE)
                 .await
                 .map_err(store_err)?;
-            let n = rows.len();
             for row in &rows {
                 state.apply(row);
             }
-            if n < PAGE {
+            if rows.is_empty() || state.applied_seq == before {
                 break;
             }
         }
@@ -485,6 +485,7 @@ impl PrintManager {
         bed_clear: bool,
         filament_loaded: bool,
         level_bed: bool,
+        expected_schedule: Option<&ScheduledStart>,
     ) -> Result<PrintRequest> {
         confirmed(bed_clear, filament_loaded)?;
         let device = self
@@ -505,6 +506,13 @@ impl PrintManager {
 
         let request = {
             let _g = self.cmd.lock().await;
+            if let Some(sched) = expected_schedule
+                && self.lock_state().scheduled.get(device_id) != Some(sched)
+            {
+                return refused(
+                    "the scheduled start was changed or called off before it could begin",
+                );
+            }
             // Nothing may have changed while the file was read.
             let again = self.pick(device_id, want)?;
             if again.id != candidate.id || again.gcode != candidate.gcode {
@@ -578,6 +586,9 @@ impl PrintManager {
             }],
         )
         .await?;
+        if let Some(rt) = self.lock_runtime().get_mut(device_id) {
+            rt.start_blocked = None;
+        }
         Ok(Some(old))
     }
 
@@ -594,6 +605,9 @@ impl PrintManager {
             let late = now.0.saturating_sub(s.at.0) as i128;
             if late > self.config.schedule_window.as_millis() as i128 {
                 let _g = self.cmd.lock().await;
+                if self.lock_state().scheduled.get(&s.device_id) != Some(&s) {
+                    continue;
+                }
                 let blocked = self
                     .lock_runtime()
                     .get_mut(&s.device_id)
@@ -606,16 +620,30 @@ impl PrintManager {
                 continue;
             }
             match self
-                .start(&s.device_id, Some(&s.request_id), true, true, s.level_bed)
+                .start(
+                    &s.device_id,
+                    Some(&s.request_id),
+                    true,
+                    true,
+                    s.level_bed,
+                    Some(&s),
+                )
                 .await
             {
-                Ok(r) => tracing::info!(request = %r.id, "scheduled print started"),
+                Ok(r) => {
+                    if let Some(rt) = self.lock_runtime().get_mut(&s.device_id) {
+                        rt.start_blocked = None;
+                    }
+                    tracing::info!(request = %r.id, "scheduled print started");
+                }
                 Err(e) => {
                     tracing::warn!(request = %s.request_id, "scheduled start did not happen yet: {e}");
-                    self.lock_runtime()
-                        .entry(s.device_id.clone())
-                        .or_default()
-                        .start_blocked = Some(e.to_string());
+                    if self.lock_state().scheduled.get(&s.device_id) == Some(&s) {
+                        self.lock_runtime()
+                            .entry(s.device_id.clone())
+                            .or_default()
+                            .start_blocked = Some(e.to_string());
+                    }
                 }
             }
         }
@@ -997,7 +1025,7 @@ impl PrintService for PrintManager {
         filament_loaded: bool,
         level_bed: bool,
     ) -> Result<PrintRequest> {
-        self.start(device_id, None, bed_clear, filament_loaded, level_bed)
+        self.start(device_id, None, bed_clear, filament_loaded, level_bed, None)
             .await
     }
 
@@ -1009,8 +1037,15 @@ impl PrintService for PrintManager {
         level_bed: bool,
     ) -> Result<PrintRequest> {
         let device_id = self.get(id).await?.device_id;
-        self.start(&device_id, Some(id), bed_clear, filament_loaded, level_bed)
-            .await
+        self.start(
+            &device_id,
+            Some(id),
+            bed_clear,
+            filament_loaded,
+            level_bed,
+            None,
+        )
+        .await
     }
 
     async fn schedule_start(
@@ -1061,12 +1096,15 @@ impl PrintService for PrintManager {
             level_bed,
         };
         self.commit(
-            StreamId::Device(device_id),
+            StreamId::Device(device_id.clone()),
             vec![Event::PrintStartScheduled {
                 start: start.clone(),
             }],
         )
         .await?;
+        if let Some(rt) = self.lock_runtime().get_mut(&device_id) {
+            rt.start_blocked = None;
+        }
         Ok(start)
     }
 

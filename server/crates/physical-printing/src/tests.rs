@@ -1058,3 +1058,37 @@ fn the_printer_file_name_reads_like_the_title_and_stays_unique() {
     assert_eq!(name("🥚", "preq_0123abcdef"), "print-abcdef.gcode");
     assert!(name(&"long ".repeat(40), "preq_0123abcdef").len() <= 53);
 }
+
+#[tokio::test]
+async fn stale_start_blocked_reason_is_cleared_for_a_new_schedule() {
+    let rig = Rig::new().await;
+    let a = rig.file_approved().await;
+    let b = rig.file_approved().await;
+    let at1 = schedule(&rig, &a.id).await;
+    rig.printer().set(PrinterState::Offline, None);
+    rig.mgr.start_due(at1).await;
+
+    // Replacing the schedule clears the old blocked reason; if the new schedule misses its window
+    // without being retried, it reports that the server was not running rather than the old error.
+    let at2 = in_ms(2 * HOUR);
+    rig.mgr
+        .schedule_start(&b.id, at2, true, true, false)
+        .await
+        .unwrap();
+    rig.mgr.start_due(Ts(at2.0 + HOUR)).await;
+    let reasons: Vec<String> = physical_store::EventStore::read_all(rig.store.as_ref(), 0, 100)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter_map(|e| match e.event {
+            Event::PrintStartUnscheduled { reason, .. } => Some(reason),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        reasons
+            .last()
+            .is_some_and(|r| r.contains("the server was not running then")),
+        "{reasons:?}"
+    );
+}

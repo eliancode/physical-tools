@@ -98,7 +98,7 @@ pub async fn start_next(
     }
     let started = s
         .printing
-        .start_next(&device_id, true, true, q.level_bed)
+        .start_next(&device_id, true, true, q.level_bed || body.level_bed)
         .await?;
     Ok(Json(started))
 }

@@ -25,7 +25,7 @@ use std::time::Duration;
 use physical_store::BlobStore;
 
 const INSTALL_HINT: &str = "install OrcaSlicer 2.5.2 or later: put its AppImage in ~/Applications, or set the \
-                            path to the binary in the server config (`slicer.orca`), or put `orca-slicer` on PATH";
+                            path to the binary in the server config (`slicer.orca_path`), or put `orca-slicer` on PATH";
 /// Orca's warnings that mean a part collapses or floats without support (the old harness's STABILITY_ALERTS).
 const STABILITY_ALERTS: &[&str] = &["floating", "cantilever"];
 /// Lines of Orca's output kept in the log of a slice.
@@ -100,9 +100,10 @@ pub fn find_binary(config: &OrcaConfig) -> Result<PathBuf> {
             .flatten()
             .map(|e| e.path())
             .filter(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with("OrcaSlicer") && n.ends_with(".AppImage"))
+                p.is_file()
+                    && p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with("OrcaSlicer") && n.ends_with(".AppImage"))
             })
             .collect();
         images.sort();

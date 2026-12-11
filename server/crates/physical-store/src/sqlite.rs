@@ -304,23 +304,25 @@ impl EventStore for SqliteEventStore {
         if limit == 0 {
             return Ok(Vec::new());
         }
-        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         self.blocking(move |inner| {
             inner.with_reader(|conn| {
                 let sql = format!("{SELECT_COLUMNS} WHERE seq > ?1 ORDER BY seq LIMIT ?2");
                 let mut cursor = after_seq;
+                let mut out = Vec::new();
                 loop {
-                    let raw = query_raw(conn, &sql, params![cursor, limit])?;
+                    let remaining = limit - out.len();
+                    let batch_limit = i64::try_from(remaining).unwrap_or(i64::MAX);
+                    let raw = query_raw(conn, &sql, params![cursor, batch_limit])?;
                     let fetched = raw.len() as i64;
                     let last = raw.last().map(|r| r.seq);
-                    let decoded = decode_rows(raw)?;
+                    out.extend(decode_rows(raw)?);
                     // A page made only of skipped rows (unknown stream keys) must not look like the end of the log.
-                    if !decoded.is_empty() || fetched < limit {
-                        return Ok(decoded);
+                    if out.len() >= limit || fetched < batch_limit {
+                        return Ok(out);
                     }
                     match last {
                         Some(seq) => cursor = seq,
-                        None => return Ok(decoded),
+                        None => return Ok(out),
                     }
                 }
             })
@@ -619,6 +621,20 @@ mod tests {
         let rows = store.read_all(0, 1).await.unwrap();
         assert_eq!(rows.iter().map(|e| e.seq).collect::<Vec<_>>(), vec![2]);
         assert_eq!(store.head_seq().await.unwrap(), 2);
+
+        // Mixed page with a skipped row still fills up to `limit` when more rows follow.
+        lock(&store.inner.writer)
+            .execute(
+                "INSERT INTO events (ts, stream, type, v, data) VALUES (3, 'gizmo:2', 'x', 1, '{}')",
+                [],
+            )
+            .unwrap();
+        store
+            .append(&StreamId::Server, vec![spool_removed(), spool_removed()])
+            .await
+            .unwrap();
+        let page = store.read_all(0, 2).await.unwrap();
+        assert_eq!(page.iter().map(|e| e.seq).collect::<Vec<_>>(), vec![2, 4]);
     }
 
     #[tokio::test]

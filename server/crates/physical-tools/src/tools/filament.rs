@@ -82,6 +82,13 @@ impl Tool for AddSpoolTool {
                     .into(),
             ));
         }
+        if let Some(d) = input.diameter_mm
+            && !(d.is_finite() && (1.0..=3.0).contains(&d))
+        {
+            return Err(ToolError::InvalidInput(
+                "`diameter_mm` must be between 1 and 3 mm (1.75 is the usual size).".into(),
+            ));
+        }
         let spool = self
             .printing
             .add_spool(AddSpool {
@@ -131,10 +138,10 @@ impl Tool for LoadSpool {
         "load_spool"
     }
     fn description(&self) -> &str {
-        "Record that a spool is now loaded in a printer. Use it when the person says they put a spool on or into \
-         a printer. Give the spool's `spool_id` (from `add_spool` or `list_filament`) and optionally `device_id` \
-         (from `list_devices`) when it is not the printer it is already in. The next print on that printer uses \
-         this spool's grams."
+        "Record that a spool is loaded in a printer, or unloaded back onto the shelf. Use it when the person says \
+         they put a spool on or took it off a printer. Give the spool's `spool_id` (from `add_spool` or \
+         `list_filament`) and `device_id` (from `list_devices`) to mark it loaded in that printer, or omit \
+         `device_id` to mark it unloaded. The next print on that printer uses the loaded spool's grams."
     }
     fn input_schema(&self) -> Value {
         json!({
@@ -142,7 +149,7 @@ impl Tool for LoadSpool {
             "required": ["spool_id"],
             "properties": {
                 "spool_id": {"type": "string", "description": "The spool's id from `list_filament`."},
-                "device_id": {"type": "string", "description": "Optional: the printer the spool is loaded in, from `list_devices`."}
+                "device_id": {"type": "string", "description": "Optional: the printer the spool is loaded in, from `list_devices`. Omit to mark the spool unloaded."}
             },
             "additionalProperties": false
         })
@@ -171,11 +178,16 @@ impl Tool for LoadSpool {
                 )),
                 other => print_error("Loading the spool", other),
             })?;
+        let message = if device_id.is_some() {
+            "The spool is recorded as loaded."
+        } else {
+            "The spool is recorded as unloaded."
+        };
         Ok(json!({
             "ok": true,
             "spool_id": spool_id,
             "device_id": device_id,
-            "message": "The spool is recorded as loaded.",
+            "message": message,
         }))
     }
 }
@@ -259,14 +271,22 @@ mod tests {
             "a blank brand is no brand"
         );
 
-        LoadSpool::new(&deps)
+        let loaded = LoadSpool::new(&deps)
             .call(&ctx, json!({"spool_id": id, "device_id": "dev_one"}))
             .await
             .unwrap();
+        assert!(loaded["message"].as_str().unwrap().contains("loaded"));
         assert_eq!(
             f.printing.spools.lock().unwrap()[0].loaded_in,
             Some(DeviceId::from("dev_one"))
         );
+
+        let unloaded = LoadSpool::new(&deps)
+            .call(&ctx, json!({"spool_id": id}))
+            .await
+            .unwrap();
+        assert!(unloaded["message"].as_str().unwrap().contains("unloaded"));
+        assert_eq!(f.printing.spools.lock().unwrap()[0].loaded_in, None);
 
         RemoveSpool::new(&deps)
             .call(&ctx, json!({"spool_id": id}))
@@ -275,7 +295,7 @@ mod tests {
         assert!(f.printing.spools.lock().unwrap().is_empty());
         assert_eq!(
             f.printing.called(),
-            vec!["add_spool", "load_spool", "remove_spool"]
+            vec!["add_spool", "load_spool", "load_spool", "remove_spool"]
         );
     }
 
@@ -288,6 +308,8 @@ mod tests {
             json!({"material": "PLA", "color": "", "initial_g": 1000}),
             json!({"material": "PLA", "color": "red", "initial_g": 0}),
             json!({"material": "PLA", "color": "red", "initial_g": 50000}),
+            json!({"material": "PLA", "color": "red", "initial_g": 1000, "diameter_mm": 0.5}),
+            json!({"material": "PLA", "color": "red", "initial_g": 1000, "diameter_mm": 5.0}),
         ] {
             assert!(matches!(
                 AddSpoolTool::new(&deps).call(&ctx, bad).await,

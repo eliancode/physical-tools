@@ -117,7 +117,8 @@ impl Card {
         let is_json = headers
             .get(header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v.starts_with("application/json"));
+            .and_then(|v| v.split(';').next())
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("application/json"));
         if !is_json {
             return Err(refuse(
                 StatusCode::UNSUPPORTED_MEDIA_TYPE,
@@ -270,6 +271,14 @@ mod tests {
             ),
             (
                 post("/viewer/queue/start", "text/plain", click(&id, "secret")),
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            ),
+            (
+                post(
+                    "/viewer/queue/start",
+                    "application/json-evil",
+                    click(&id, "secret"),
+                ),
                 StatusCode::UNSUPPORTED_MEDIA_TYPE,
             ),
             (

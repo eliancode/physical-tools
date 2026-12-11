@@ -55,7 +55,8 @@ fn sizes(machine: &str) -> Result<Vec<(u32, u32)>, String> {
         .flatten()
         .filter_map(|s| {
             let (w, h) = s.as_str()?.split_once('x')?;
-            Some((w.parse().ok()?, h.parse().ok()?))
+            let (w, h): (u32, u32) = (w.parse().ok()?, h.parse().ok()?);
+            (w > 0 && h > 0).then_some((w, h))
         })
         .collect();
     if sizes.is_empty() {

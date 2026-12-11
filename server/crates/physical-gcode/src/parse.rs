@@ -81,7 +81,7 @@ fn word(args: &[&str], letter: u8) -> Option<f64> {
     args.iter().find_map(|w| {
         let b = w.as_bytes();
         (b.first()?.eq_ignore_ascii_case(&letter))
-            .then(|| w[1..].parse::<f64>().ok())
+            .then(|| w[1..].parse::<f64>().ok().filter(|v| v.is_finite()))
             .flatten()
     })
 }
@@ -334,11 +334,24 @@ pub(crate) fn scan(text: &str) -> Scan {
             "M82" => abs_e = true,
             "M83" => abs_e = false,
             "G92" => {
-                if let Some(v) = word(&args, b'E') {
-                    e = v;
+                let (vx, vy, vz, ve) = (
+                    word(&args, b'X'),
+                    word(&args, b'Y'),
+                    word(&args, b'Z'),
+                    word(&args, b'E'),
+                );
+                let any = vx.is_some() || vy.is_some() || vz.is_some() || ve.is_some();
+                if !any || vx.is_some() {
+                    x = vx.unwrap_or(0.0);
                 }
-                if let Some(v) = word(&args, b'Z') {
-                    z = v;
+                if !any || vy.is_some() {
+                    y = vy.unwrap_or(0.0);
+                }
+                if !any || vz.is_some() {
+                    z = vz.unwrap_or(0.0);
+                }
+                if !any || ve.is_some() {
+                    e = ve.unwrap_or(0.0);
                 }
             }
             "M104" | "M109" | "M140" | "M190" => {
@@ -351,7 +364,9 @@ pub(crate) fn scan(text: &str) -> Scan {
             "SET_HEATER_TEMPERATURE" => {
                 if let (Some(h), Some(t)) = (
                     kv(&args, "HEATER"),
-                    kv(&args, "TARGET").and_then(|t| t.parse().ok()),
+                    kv(&args, "TARGET")
+                        .and_then(|t| t.parse::<f64>().ok())
+                        .filter(|t| t.is_finite()),
                 ) {
                     match h.to_ascii_lowercase().as_str() {
                         "extruder" => set_heater(&mut th, &mut s, n, true, t, false),
@@ -366,7 +381,11 @@ pub(crate) fn scan(text: &str) -> Scan {
                     fan = (word(&args, b'S').unwrap_or(255.0) / 255.0).clamp(0.0, 1.0);
                 }
             }
-            "M107" => fan = 0.0,
+            "M107" => {
+                if word(&args, b'P').is_none_or(|p| p == 0.0 || p == 1.0) {
+                    fan = 0.0;
+                }
+            }
             c if c.starts_with("PRINT_START") || c.starts_with("START_PRINT") => {
                 if !printing_started {
                     th.macro_start = true;
