@@ -80,11 +80,19 @@ impl DeviceStatus {
     }
 }
 
+fn is_zero_origin(o: &[f32; 2]) -> bool {
+    o[0] == 0.0 && o[1] == 0.0
+}
+
 /// What a printer can do, so the print manager and the slicer tool pick presets and limits per device.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PrinterProfile {
     /// Build volume in mm: x, y, z.
     pub bed_mm: [f32; 3],
+    /// Minimum X/Y coordinate of the bed in mm. `[0, 0]` for front-left origin beds; negative for center-origin
+    /// beds (e.g. `[-110, -110]` on a 220x220 Flashforge Adventurer 5M).
+    #[serde(default, skip_serializing_if = "is_zero_origin")]
+    pub bed_origin: [f32; 2],
     pub nozzle_mm: f32,
     /// Slicer preset family, e.g. `elegoo-cc2`.
     pub preset_family: String,

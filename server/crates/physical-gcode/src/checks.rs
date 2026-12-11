@@ -46,7 +46,7 @@ pub(crate) fn all(s: &Scan, profile: &PrinterProfile, claimed: &str) -> Vec<Chec
         ),
         fits_bed(s, profile),
         fits_height(s, profile),
-        homes_first(s),
+        homes_first(s, profile),
         first_layer(s, nozzle),
         nozzle_temp(s, claimed, mat),
         bed_temp(s, claimed, mat),
@@ -54,22 +54,41 @@ pub(crate) fn all(s: &Scan, profile: &PrinterProfile, claimed: &str) -> Vec<Chec
         cooling_fan(s, claimed, mat),
         no_skipped_layers(s, nozzle),
         plausible_extrusion(s, nozzle),
-        heaters_off(s),
+        heaters_off(s, profile),
         material_matches_temps(s, claimed, mat),
     ]
 }
 
+/// Printers whose stock firmware runs homing before the G-code file and bed shutoff after it
+/// (their official OrcaSlicer profiles omit G28 and M140 S0 by design).
+fn firmware_wraps_job(profile: &PrinterProfile) -> bool {
+    matches!(
+        profile.preset_family.as_str(),
+        "flashforge-ad5m" | "flashforge-ad5m-pro" | "flashforge-ad5x"
+    )
+}
+
 fn fits_bed(s: &Scan, p: &PrinterProfile) -> Check {
+    let (ox, oy) = (f64::from(p.bed_origin[0]), f64::from(p.bed_origin[1]));
     let (bx, by) = (f64::from(p.bed_mm[0]), f64::from(p.bed_mm[1]));
-    let ok = s.min[0] >= -EDGE_TOLERANCE_MM
-        && s.min[1] >= -EDGE_TOLERANCE_MM
-        && s.max[0] <= bx + EDGE_TOLERANCE_MM
-        && s.max[1] <= by + EDGE_TOLERANCE_MM;
+    let ok = s.min[0] >= ox - EDGE_TOLERANCE_MM
+        && s.min[1] >= oy - EDGE_TOLERANCE_MM
+        && s.max[0] <= ox + bx + EDGE_TOLERANCE_MM
+        && s.max[1] <= oy + by + EDGE_TOLERANCE_MM;
+    let bed_desc = if ox == 0.0 && oy == 0.0 {
+        format!("{bx:.0} x {by:.0} mm")
+    } else {
+        format!(
+            "{bx:.0} x {by:.0} mm (X {ox:.0}..{:.0}, Y {oy:.0}..{:.0})",
+            ox + bx,
+            oy + by
+        )
+    };
     check(
         names::FITS_BED,
         ok,
         format!(
-            "The part lies within X {:.1} to {:.1} and Y {:.1} to {:.1} mm ({:.1} x {:.1} mm); the bed is {bx:.0} x {by:.0} mm.{}",
+            "The part lies within X {:.1} to {:.1} and Y {:.1} to {:.1} mm ({:.1} x {:.1} mm); the bed is {bed_desc}.{}",
             s.min[0],
             s.max[0],
             s.min[1],
@@ -103,8 +122,15 @@ fn fits_height(s: &Scan, p: &PrinterProfile) -> Check {
     )
 }
 
-fn homes_first(s: &Scan) -> Check {
+fn homes_first(s: &Scan, profile: &PrinterProfile) -> Check {
     let t = s.at_first_extrusion.unwrap_or_default();
+    if !t.homed && firmware_wraps_job(profile) {
+        return check(
+            names::HOMES_FIRST,
+            true,
+            "The printer's firmware homes before running G-code; the file has no G28, so this rests on the printer's firmware.".into(),
+        );
+    }
     let detail = match (t.homed, t.macro_start) {
         (true, false) => {
             "G28 homes the axes before the first extrusion, so the printer knows where the nozzle is."
@@ -284,7 +310,10 @@ fn bed_temp(s: &Scan, claimed: &str, mat: Option<&Material>) -> Check {
 }
 
 fn waits_for_heat(s: &Scan) -> Check {
-    let t = s.at_first_extrusion.unwrap_or_default();
+    let t = s
+        .at_first_layer
+        .or(s.at_first_extrusion)
+        .unwrap_or_default();
     if t.macro_start {
         return check(
             names::WAITS_FOR_HEAT,
@@ -502,7 +531,7 @@ fn plausible_extrusion(s: &Scan, nozzle: f64) -> Check {
     )
 }
 
-fn heaters_off(s: &Scan) -> Check {
+fn heaters_off(s: &Scan, profile: &PrinterProfile) -> Check {
     if s.end_macro_after_print {
         return check(
             names::HEATERS_OFF_AT_END,
@@ -521,6 +550,13 @@ fn heaters_off(s: &Scan) -> Check {
         n.is_some_and(|h| h.target == 0.0),
         b.is_some_and(|h| h.target == 0.0),
     );
+    if n_off && !b_off && firmware_wraps_job(profile) {
+        return check(
+            names::HEATERS_OFF_AT_END,
+            true,
+            "The nozzle (M104 S0) is switched off after the last layer; the printer's firmware switches the bed off at job end.".into(),
+        );
+    }
     check(
         names::HEATERS_OFF_AT_END,
         n_off && b_off,

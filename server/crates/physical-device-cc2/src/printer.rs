@@ -24,6 +24,7 @@ const SNAPSHOT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 pub(crate) fn profile() -> PrinterProfile {
     PrinterProfile {
         bed_mm: [256.0, 256.0, 256.0],
+        bed_origin: [0.0, 0.0],
         nozzle_mm: 0.4,
         preset_family: "elegoo-cc2".into(),
         materials: [

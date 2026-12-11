@@ -21,6 +21,9 @@ const AFTER: &[u8] = b"; HEADER_BLOCK_END\n";
 /// Add the preview blocks to `gcode`. On an error `gcode` is left as it was.
 pub fn embed(gcode: &mut Vec<u8>, project: &Path, machine: &str) -> Result<(), String> {
     let sizes = sizes(machine)?;
+    if sizes.is_empty() {
+        return Ok(());
+    }
     let render = render(project)?;
     let render = image::load_from_memory_with_format(&render, ImageFormat::Png)
         .map_err(|e| format!("{RENDER} is not a PNG: {e}"))?;
@@ -44,24 +47,33 @@ pub fn embed(gcode: &mut Vec<u8>, project: &Path, machine: &str) -> Result<(), S
     Ok(())
 }
 
-/// The `thumbnails` of the machine preset, such as `["144x144"]`.
+/// The PNG `thumbnails` of the machine preset: arrays like `["144x144"]` or `["16x16/QOI", "640x480/PNG"]`, or a
+/// comma-separated string like `"230x110/PNG"`. Non-PNG formats (e.g. QOI) are skipped. Empty when the preset asks
+/// for no embedded G-code thumbnail.
 fn sizes(machine: &str) -> Result<Vec<(u32, u32)>, String> {
     let preset: serde_json::Value =
         serde_json::from_str(machine).map_err(|e| format!("the machine preset: {e}"))?;
-    let sizes: Vec<(u32, u32)> = preset
-        .get("thumbnails")
-        .and_then(|t| t.as_array())
+    let raw: Vec<&str> = match preset.get("thumbnails") {
+        Some(serde_json::Value::Array(arr)) => arr.iter().filter_map(|v| v.as_str()).collect(),
+        Some(serde_json::Value::String(s)) => s.split(',').collect(),
+        _ => Vec::new(),
+    };
+    let sizes = raw
         .into_iter()
-        .flatten()
-        .filter_map(|s| {
-            let (w, h) = s.as_str()?.split_once('x')?;
+        .filter_map(|entry| {
+            let entry = entry.trim();
+            let (dims, fmt) = match entry.split_once('/') {
+                Some((d, f)) => (d, Some(f)),
+                None => (entry, None),
+            };
+            if fmt.is_some_and(|f| !f.eq_ignore_ascii_case("PNG")) {
+                return None;
+            }
+            let (w, h) = dims.split_once('x')?;
             let (w, h): (u32, u32) = (w.parse().ok()?, h.parse().ok()?);
             (w > 0 && h > 0).then_some((w, h))
         })
         .collect();
-    if sizes.is_empty() {
-        return Err("the machine preset asks for no thumbnail size".into());
-    }
     Ok(sizes)
 }
 
@@ -144,6 +156,23 @@ mod tests {
         let project = project(dir.path(), "Metadata/other.png");
         let err = embed(&mut gcode, &project, MACHINE).unwrap_err();
         assert!(err.contains(RENDER), "{err}");
+        assert_eq!(gcode, GCODE.as_bytes());
+    }
+
+    #[test]
+    fn string_and_suffixed_thumbnail_specs_work_and_missing_is_a_noop() {
+        assert_eq!(
+            sizes(r#"{"thumbnails": ["16x16/QOI", "640x480/PNG"]}"#).unwrap(),
+            vec![(640, 480)]
+        );
+        assert_eq!(
+            sizes(r#"{"thumbnails": "230x110/PNG"}"#).unwrap(),
+            vec![(230, 110)]
+        );
+        assert!(sizes(r#"{}"#).unwrap().is_empty());
+        let dir = tempfile::tempdir().unwrap();
+        let mut gcode = GCODE.as_bytes().to_vec();
+        embed(&mut gcode, &dir.path().join("missing.3mf"), "{}").unwrap();
         assert_eq!(gcode, GCODE.as_bytes());
     }
 }

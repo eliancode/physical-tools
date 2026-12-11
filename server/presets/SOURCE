@@ -1,0 +1,6 @@
+Flattened from SoftFever/OrcaSlicer v2.5.2 (`resources/profiles/`): each preset's `inherits` and `include` chains
+are resolved into one self-contained JSON file per machine, process quality and filament material, as listed in
+`manifest.json`. Regenerate with `server/scripts/extract-presets.py <path-to-orcaslicer-resources/profiles>`.
+
+These JSON preset files are data from OrcaSlicer and stay under OrcaSlicer's license (AGPL-3.0), not this
+repository's MIT license; see https://github.com/SoftFever/OrcaSlicer.

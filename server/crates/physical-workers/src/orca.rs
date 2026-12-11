@@ -210,14 +210,11 @@ fn orca_result(work: &Path) -> (Option<String>, Vec<String>) {
 }
 
 /// The two CLI passes. Settings and the model are relative to the work directory, where each child runs.
-fn pass_args(model_file: &str, work: &Path) -> [Vec<String>; 2] {
+fn pass_args(model_file: &str, work: &Path, extruder_count: usize) -> [Vec<String>; 2] {
     let data = work.join("data").display().to_string();
     let out = work.display().to_string();
-    let (machine, process, filament) = (
-        "machine.json".to_owned(),
-        "process.json".to_owned(),
-        "filament.json".to_owned(),
-    );
+    let (machine, process) = ("machine.json", "process.json");
+    let filaments = vec!["filament.json"; extruder_count.max(1)].join(";");
     [
         vec![
             "--datadir".into(),
@@ -232,7 +229,7 @@ fn pass_args(model_file: &str, work: &Path) -> [Vec<String>; 2] {
             "--load-settings".into(),
             format!("{machine};{process}"),
             "--load-filaments".into(),
-            filament,
+            filaments,
             "--outputdir".into(),
             out.clone(),
             "--export-3mf".into(),
@@ -282,7 +279,7 @@ impl OrcaSlicer {
         write_settings(work, &plan)
             .map_err(|e| WorkerError::Reported(format!("could not write the settings: {e}")))?;
 
-        let [assemble, slice] = pass_args(&model_file, work);
+        let [assemble, slice] = pass_args(&model_file, work, plan.extruder_count);
         for (n, args) in [assemble, slice].into_iter().enumerate() {
             let out = run_pass(&program, &args, work, self.config.timeout).await?;
             log.push_str(&format!("$ orca pass {}\n", n + 1));
@@ -371,10 +368,6 @@ impl Slicer for OrcaSlicer {
     }
 
     fn presets(&self) -> Vec<PresetFamily> {
-        vec![PresetFamily {
-            family: presets::FAMILY.into(),
-            materials: presets::MATERIALS.iter().map(|m| (*m).to_owned()).collect(),
-            qualities: presets::QUALITIES.to_vec(),
-        }]
+        presets::families()
     }
 }

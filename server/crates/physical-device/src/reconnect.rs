@@ -54,6 +54,7 @@ impl ReconnectingDevice {
             },
             placeholder_profile: driver.static_profile().unwrap_or_else(|| PrinterProfile {
                 bed_mm: [0.0; 3],
+                bed_origin: [0.0; 2],
                 nozzle_mm: 0.0,
                 preset_family: driver.id().to_string(),
                 materials: Vec::new(),

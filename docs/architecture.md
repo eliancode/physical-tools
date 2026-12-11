@@ -65,9 +65,9 @@ Printers implement one standard. Some drivers are compiled in (the Elegoo Centau
 forking. See [the plugin protocol](../server/docs/device-plugin-protocol.md). Other appliances can follow the same
 standard later.
 
-The CC2 driver talks LAN-only MQTT for control and its camera's MJPEG stream for snapshots. The G-code for the CC2
-always comes from OrcaSlicer with Elegoo's stock CC2 presets (vendored in `server/presets/`), so the checks and the
-slicer agree about the machine.
+The CC2 driver talks LAN-only MQTT for control and its camera's MJPEG stream for snapshots. Slicing always runs
+OrcaSlicer with the printer's stock presets (50 common printers vendored in `server/presets/`, packed into the binary at
+build time), so the checks and the slicer agree about the machine.
 
 ## Print requests
 

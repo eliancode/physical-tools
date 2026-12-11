@@ -93,7 +93,8 @@ if [ -z "$slice" ]; then
   if grep -q FAIL "$last"; then echo "bad model" >&2; exit 3; fi
   if grep -q HANG "$last"; then sleep 30; fi
   machine="${settings%%;*}"; process="${settings#*;}"
-  { cat "$last"; echo; cat "$outdir/$machine" "$outdir/$process" "$outdir/$filament"; } > "$outdir/project.3mf"
+  first_fil="${filament%%;*}"
+  { cat "$last"; echo; echo "; filaments=$filament"; cat "$outdir/$machine" "$outdir/$process" "$outdir/$first_fil"; } > "$outdir/project.3mf"
   echo "assembled"
   exit 0
 fi
@@ -325,9 +326,307 @@ async fn an_unknown_model_format_is_refused() {
 fn the_presets_list_families_materials_and_qualities() {
     let h = harness_with(None, Duration::from_secs(20));
     let fams = h.slicer.presets();
-    assert_eq!(fams.len(), 1);
-    assert_eq!(fams[0].family, "elegoo-cc2");
-    assert!(fams[0].materials.iter().any(|m| m == "PLA-CF"));
-    assert_eq!(fams[0].qualities.len(), 6);
-    assert_eq!(fams[0].qualities[0], Quality::Fine);
+    assert_eq!(fams.len(), 50);
+    let cc2 = fams.iter().find(|f| f.family == "elegoo-cc2").unwrap();
+    assert!(cc2.materials.iter().any(|m| m == "PLA-CF"));
+    assert_eq!(cc2.qualities.len(), 6);
+    assert_eq!(cc2.qualities[0], Quality::Fine);
+    assert_eq!(cc2.bed_mm, Some([256.0, 256.0, 256.0]));
+    for fam in [
+        "bambu-x1c",
+        "bambu-a1-mini",
+        "prusa-core-one",
+        "prusa-mk4s",
+        "creality-k2-plus",
+        "voron-2.4-350",
+        "qidi-plus4",
+        "anycubic-kobra-s1",
+        "sovol-sv08",
+        "flashforge-ad5m",
+        "ratrig-vcore4-300",
+    ] {
+        assert!(fams.iter().any(|f| f.family == fam), "missing {fam}");
+    }
+}
+
+#[tokio::test]
+async fn dual_extruder_printers_pass_one_filament_per_nozzle() {
+    let h = harness_with(None, Duration::from_secs(20));
+    let m = model(&h.blobs, "OK").await;
+    let mut req = request(m);
+    req.preset_family = "bambu-h2d".into();
+    req.quality = Quality::Standard;
+    let text = h.blobs.text(&h.slicer.slice(req).await.unwrap().gcode);
+    assert!(
+        text.contains("; filaments=filament.json;filament.json"),
+        "{text}"
+    );
+    assert!(text.contains("Bambu Lab H2D 0.4 nozzle"));
+}
+
+/// 20x20x10 mm watertight binary STL cube for real OrcaSlicer tests.
+fn cube_stl() -> Vec<u8> {
+    let v: [[f32; 3]; 8] = [
+        [0.0, 0.0, 0.0],
+        [20.0, 0.0, 0.0],
+        [20.0, 20.0, 0.0],
+        [0.0, 20.0, 0.0],
+        [0.0, 0.0, 10.0],
+        [20.0, 0.0, 10.0],
+        [20.0, 20.0, 10.0],
+        [0.0, 20.0, 10.0],
+    ];
+    let faces: [[usize; 3]; 12] = [
+        [0, 2, 1],
+        [0, 3, 2],
+        [4, 5, 6],
+        [4, 6, 7],
+        [0, 1, 5],
+        [0, 5, 4],
+        [2, 3, 7],
+        [2, 7, 6],
+        [0, 4, 7],
+        [0, 7, 3],
+        [1, 2, 6],
+        [1, 6, 5],
+    ];
+    let mut out = vec![0u8; 80];
+    out.extend_from_slice(&(faces.len() as u32).to_le_bytes());
+    for [a, b, c] in faces {
+        for val in [0.0f32, 0.0, 0.0]
+            .into_iter()
+            .chain(v[a])
+            .chain(v[b])
+            .chain(v[c])
+        {
+            out.extend_from_slice(&val.to_le_bytes());
+        }
+        out.extend_from_slice(&0u16.to_le_bytes());
+    }
+    out
+}
+
+/// Real OrcaSlicer end-to-end check across all 50 preset families (requires OrcaSlicer installed).
+/// Run with: `cargo test -p physical-workers --test orca real_orca_ -- --ignored --nocapture`
+#[tokio::test]
+#[ignore]
+async fn real_orca_slices_every_printer_and_passes_gcode_checks() {
+    let blobs = Arc::new(MemBlobs::new());
+    let work = tempfile::tempdir().unwrap();
+    let slicer = Arc::new(OrcaSlicer::new(
+        blobs.clone(),
+        OrcaConfig {
+            binary: None,
+            work_root: work.path().to_path_buf(),
+            timeout: Duration::from_secs(120),
+        },
+    ));
+    let cube = blobs
+        .put(
+            Bytes::from(cube_stl()),
+            Some("cube.stl".into()),
+            Some("model/stl".into()),
+        )
+        .await
+        .unwrap();
+
+    let fams = slicer.presets();
+    assert_eq!(fams.len(), 50);
+    let sem = Arc::new(tokio::sync::Semaphore::new(6));
+    let mut tasks = Vec::new();
+
+    for fam in fams {
+        let sem = sem.clone();
+        let slicer = slicer.clone();
+        let blobs = blobs.clone();
+        let cube = cube.clone();
+        tasks.push(tokio::spawn(async move {
+            let _permit = sem.acquire().await.unwrap();
+            let req = SliceRequest {
+                model: cube,
+                preset_family: fam.family.clone(),
+                material: "PLA".into(),
+                quality: Quality::Standard,
+                supports: false,
+                overrides: BTreeMap::new(),
+            };
+            match slicer.slice(req).await {
+                Err(e) => (fam.family, Err(format!("SLICE ERROR: {e}"))),
+                Ok(res) => {
+                    let gcode = blobs.text(&res.gcode);
+                    let profile = physical_types::device::PrinterProfile {
+                        bed_mm: fam.bed_mm.unwrap(),
+                        bed_origin: fam.bed_origin.unwrap_or([0.0, 0.0]),
+                        nozzle_mm: fam.nozzle_mm.unwrap(),
+                        preset_family: fam.family.clone(),
+                        materials: fam.materials.clone(),
+                    };
+                    let report = physical_gcode::analyze(&gcode, &profile, "PLA");
+                    let fails: Vec<String> = report
+                        .failures()
+                        .map(|c| format!("{}: {}", c.name, c.detail))
+                        .collect();
+                    if fails.is_empty() {
+                        (
+                            fam.family,
+                            Ok(format!(
+                                "layers={} {:.1}g {}s noz={:.0}C bed={:.0}C bounds={:?}",
+                                report.layers,
+                                report.filament_g,
+                                report.time_s,
+                                report.max_nozzle_c,
+                                report.max_bed_c,
+                                report.bounds_mm
+                            )),
+                        )
+                    } else {
+                        (
+                            fam.family,
+                            Err(format!("GCODE FAIL: {}", fails.join(" | "))),
+                        )
+                    }
+                }
+            }
+        }));
+    }
+
+    let mut failures = Vec::new();
+    for t in tasks {
+        let (fam, res) = t.await.unwrap();
+        match res {
+            Ok(info) => println!("PASS {fam:26} {info}"),
+            Err(err) => {
+                println!("FAIL {fam:26} {err}");
+                failures.push(format!("{fam}: {err}"));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} of 50 printers failed:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+/// Real OrcaSlicer end-to-end check across all 8 materials and multiple qualities on representative printers.
+#[tokio::test]
+#[ignore]
+async fn real_orca_slices_every_material_and_quality_across_brands() {
+    let blobs = Arc::new(MemBlobs::new());
+    let work = tempfile::tempdir().unwrap();
+    let slicer = Arc::new(OrcaSlicer::new(
+        blobs.clone(),
+        OrcaConfig {
+            binary: None,
+            work_root: work.path().to_path_buf(),
+            timeout: Duration::from_secs(120),
+        },
+    ));
+    let cube = blobs
+        .put(
+            Bytes::from(cube_stl()),
+            Some("cube.stl".into()),
+            Some("model/stl".into()),
+        )
+        .await
+        .unwrap();
+
+    let fams: HashMap<String, _> = slicer
+        .presets()
+        .into_iter()
+        .map(|f| (f.family.clone(), f))
+        .collect();
+    let matrix: &[(&str, &str, Quality)] = &[
+        ("bambu-x1c", "PETG", Quality::Fine),
+        ("bambu-x1c", "ABS", Quality::Standard),
+        ("bambu-x1c", "PA-CF", Quality::Strength),
+        ("bambu-a1-mini", "TPU", Quality::Draft),
+        ("bambu-h2d", "ASA", Quality::Optimal),
+        ("prusa-core-one", "PETG", Quality::Fine),
+        ("prusa-core-one", "ASA", Quality::Strength),
+        ("prusa-mk4s", "TPU", Quality::Optimal),
+        ("creality-k2-plus", "PA-CF", Quality::Standard),
+        ("creality-ender3-v3-se", "PETG", Quality::Draft),
+        ("elegoo-cc", "PETG-CF", Quality::Standard),
+        ("elegoo-neptune3-pro", "ASA", Quality::Standard),
+        ("voron-2.4-350", "ABS", Quality::Draft),
+        ("voron-2.4-350", "PLA-CF", Quality::Fine),
+        ("qidi-plus4", "PETG-CF", Quality::Standard),
+        ("qidi-xmax3", "PETG-CF", Quality::Standard),
+        ("anycubic-kobra-s1", "ABS", Quality::Standard),
+        ("sovol-sv08", "ABS", Quality::Optimal),
+        ("flashforge-ad5m", "ASA", Quality::Fine),
+        ("flashforge-ad5m", "PA-CF", Quality::Standard),
+        ("ratrig-vcore4-300", "ABS", Quality::Draft),
+    ];
+
+    let sem = Arc::new(tokio::sync::Semaphore::new(6));
+    let mut tasks = Vec::new();
+    for &(fam_name, mat, qual) in matrix {
+        let fam = fams[fam_name].clone();
+        let sem = sem.clone();
+        let slicer = slicer.clone();
+        let blobs = blobs.clone();
+        let cube = cube.clone();
+        tasks.push(tokio::spawn(async move {
+            let _permit = sem.acquire().await.unwrap();
+            let req = SliceRequest {
+                model: cube,
+                preset_family: fam.family.clone(),
+                material: mat.into(),
+                quality: qual,
+                supports: false,
+                overrides: BTreeMap::new(),
+            };
+            let label = format!("{}/{mat}/{qual:?}", fam.family);
+            match slicer.slice(req).await {
+                Err(e) => (label, Err(format!("SLICE ERROR: {e}"))),
+                Ok(res) => {
+                    let gcode = blobs.text(&res.gcode);
+                    let profile = physical_types::device::PrinterProfile {
+                        bed_mm: fam.bed_mm.unwrap(),
+                        bed_origin: fam.bed_origin.unwrap_or([0.0, 0.0]),
+                        nozzle_mm: fam.nozzle_mm.unwrap(),
+                        preset_family: fam.family.clone(),
+                        materials: fam.materials.clone(),
+                    };
+                    let report = physical_gcode::analyze(&gcode, &profile, mat);
+                    let fails: Vec<String> = report
+                        .failures()
+                        .map(|c| format!("{}: {}", c.name, c.detail))
+                        .collect();
+                    if fails.is_empty() {
+                        (
+                            label,
+                            Ok(format!(
+                                "layers={} noz={:.0}C bed={:.0}C",
+                                report.layers, report.max_nozzle_c, report.max_bed_c
+                            )),
+                        )
+                    } else {
+                        (label, Err(format!("GCODE FAIL: {}", fails.join(" | "))))
+                    }
+                }
+            }
+        }));
+    }
+
+    let mut failures = Vec::new();
+    for t in tasks {
+        let (label, res) = t.await.unwrap();
+        match res {
+            Ok(info) => println!("PASS {label:38} {info}"),
+            Err(err) => {
+                println!("FAIL {label:38} {err}");
+                failures.push(format!("{label}: {err}"));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} cases failed:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }

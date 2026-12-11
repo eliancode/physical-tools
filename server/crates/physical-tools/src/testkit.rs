@@ -93,6 +93,7 @@ impl FakePrinter {
             },
             profile: PrinterProfile {
                 bed_mm: [256.0, 256.0, 256.0],
+                bed_origin: [0.0, 0.0],
                 nozzle_mm: 0.4,
                 preset_family: "elegoo-cc2".into(),
                 materials: vec!["PLA".into(), "PETG".into()],
@@ -509,6 +510,10 @@ impl Slicer for FakeSlicer {
     fn presets(&self) -> Vec<PresetFamily> {
         vec![PresetFamily {
             family: "elegoo-cc2".into(),
+            model: Some("Elegoo Centauri Carbon 2".into()),
+            bed_mm: Some([256.0, 256.0, 256.0]),
+            bed_origin: Some([0.0, 0.0]),
+            nozzle_mm: Some(0.4),
             materials: vec!["PLA".into(), "PETG".into(), "ABS".into()],
             qualities: vec![
                 Quality::Fine,

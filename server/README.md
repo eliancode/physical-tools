@@ -27,7 +27,7 @@ only). Docs: [docs/api-v1.md](docs/api-v1.md), [docs/device-plugin-protocol.md](
 | `physical-device`, `physical-device-cc2` | the device standard, registry, plugin driver, fake printer; the Elegoo CC2 driver |
 | `physical-gcode` | G-code analysis and the safety checks |
 | `physical-printing` | print requests, queue, filament, one job per printer |
-| `physical-workers` | supervised worker pool, OrcaSlicer wrapper with the vendored CC2 presets |
+| `physical-workers` | supervised worker pool, OrcaSlicer wrapper with 50 vendored printer preset families |
 | `physical-tools` | agent tools, permission check at each call, the MCP endpoint (`/mcp`) |
 | `physical-api`, `physical-server` | HTTP + WebSocket API; the binary, config, health, systemd unit |
 

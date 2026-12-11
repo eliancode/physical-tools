@@ -34,14 +34,37 @@ fn families_view(families: &[PresetFamily]) -> Value {
         families
             .iter()
             .map(|f| {
-                json!({
-                    "preset_family": f.family,
-                    "materials": f.materials,
-                    "qualities": f.qualities.iter().map(|q| quality_name(*q)).collect::<Vec<_>>(),
-                })
+                let mut obj = serde_json::Map::new();
+                obj.insert("preset_family".into(), json!(f.family));
+                if let Some(model) = &f.model {
+                    obj.insert("model".into(), json!(model));
+                }
+                if let Some([x, y, z]) = f.bed_mm {
+                    obj.insert("build_volume_mm".into(), json!({"x": x, "y": y, "z": z}));
+                }
+                if let Some(nozzle) = f.nozzle_mm {
+                    obj.insert("nozzle_diameter_mm".into(), json!(nozzle));
+                }
+                obj.insert("materials".into(), json!(f.materials));
+                obj.insert(
+                    "qualities".into(),
+                    json!(
+                        f.qualities
+                            .iter()
+                            .map(|q| quality_name(*q))
+                            .collect::<Vec<_>>()
+                    ),
+                );
+                Value::Object(obj)
             })
             .collect(),
     )
+}
+
+#[derive(Deserialize, Default)]
+struct ListPresetsInput {
+    #[serde(default)]
+    query: Option<String>,
 }
 
 pub struct ListPresets {
@@ -63,15 +86,25 @@ impl Tool for ListPresets {
     }
     fn description(&self) -> &str {
         "List the slicer presets you can choose from when slicing. Read-only. Returns each `preset_family` \
-         (one per printer model; `list_devices` tells you which family a printer uses), the `materials` it \
-         has profiles for (PLA, PETG, ...), and the `qualities` you can pick. What the qualities mean: `fine` \
-         and `optimal` are slow with the best surface; `standard` is the balanced default; `strength` \
-         prints stronger parts (more walls and infill, slower); `draft` and `extra_draft` are fast and rough, \
-         good for test fits. Choose quality by what the part is for and how fast it is needed. Pass your \
-         choices to `slice_model` exactly as spelled here."
+         (one per printer model; `list_devices` tells you which family a printer uses), its `model`, \
+         `build_volume_mm`, `nozzle_diameter_mm`, the `materials` it has profiles for (PLA, PETG, ...), and \
+         the `qualities` you can pick. Pass an optional `query` substring (e.g. `bambu`, `prusa`, `voron`) \
+         to filter by family or model name. What the qualities mean: `fine` and `optimal` are slow with the \
+         best surface; `standard` is the balanced default; `strength` prints stronger parts (more walls and \
+         infill, slower); `draft` and `extra_draft` are fast and rough, good for test fits. Choose quality by \
+         what the part is for and how fast it is needed. Pass your choices to `slice_model` exactly as spelled here."
     }
     fn input_schema(&self) -> Value {
-        json!({"type": "object", "properties": {}, "additionalProperties": false})
+        json!({
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Optional case-insensitive substring to filter by preset_family or printer model (e.g. `bambu`, `prusa`, `ender`)."
+                }
+            },
+            "additionalProperties": false
+        })
     }
     fn capability(&self) -> Capability {
         Capability::ReadDevices
@@ -79,8 +112,24 @@ impl Tool for ListPresets {
     fn annotations(&self) -> Option<Value> {
         Some(json!({"readOnlyHint": true}))
     }
-    async fn call(&self, _ctx: &ToolContext, _input: Value) -> Result<Value, ToolError> {
-        Ok(json!({"families": families_view(&self.slicer.presets())}))
+    async fn call(&self, _ctx: &ToolContext, input: Value) -> Result<Value, ToolError> {
+        let input: ListPresetsInput = parse_input(self.name(), input)?;
+        let mut fams = self.slicer.presets();
+        if let Some(q) = input
+            .query
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let needle = q.to_ascii_lowercase();
+            fams.retain(|f| {
+                f.family.to_ascii_lowercase().contains(&needle)
+                    || f.model
+                        .as_deref()
+                        .is_some_and(|m| m.to_ascii_lowercase().contains(&needle))
+            });
+        }
+        Ok(json!({"count": fams.len(), "families": families_view(&fams)}))
     }
 }
 
@@ -460,5 +509,33 @@ mod tests {
             matches!(err, ToolError::Failed(m) if m.contains("not manifold") && m.contains("Nothing was printed"))
         );
         assert!(!f.workspace.join("part.gcode.bak").exists());
+    }
+
+    #[tokio::test]
+    async fn list_presets_returns_metadata_and_filters_by_query() {
+        let f = Fixture::new();
+        let tool = ListPresets::new(&f.deps());
+        let all = tool
+            .call(&f.ctx(PermissionMode::Ask), json!({}))
+            .await
+            .unwrap();
+        assert_eq!(all["count"], 1);
+        assert_eq!(all["families"][0]["preset_family"], "elegoo-cc2");
+        assert_eq!(all["families"][0]["model"], "Elegoo Centauri Carbon 2");
+        assert_eq!(all["families"][0]["build_volume_mm"]["x"], 256.0);
+        assert!((all["families"][0]["nozzle_diameter_mm"].as_f64().unwrap() - 0.4).abs() < 1e-6);
+
+        let hit = tool
+            .call(&f.ctx(PermissionMode::Ask), json!({"query": "Centauri"}))
+            .await
+            .unwrap();
+        assert_eq!(hit["count"], 1);
+
+        let miss = tool
+            .call(&f.ctx(PermissionMode::Ask), json!({"query": "nonexistent"}))
+            .await
+            .unwrap();
+        assert_eq!(miss["count"], 0);
+        assert_eq!(miss["families"], json!([]));
     }
 }

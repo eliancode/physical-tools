@@ -196,7 +196,7 @@ pub(crate) fn scan(text: &str) -> Scan {
     };
     // With layer markers, everything before the first one is the start sequence. Without them (a slicer that
     // writes none), only `;TYPE:Custom` blocks are.
-    let has_markers = text.contains(";LAYER_CHANGE");
+    let has_markers = text.contains(";LAYER_CHANGE") || text.contains("; CHANGE_LAYER");
     let (mut x, mut y, mut z, mut e) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
     let (mut abs_xyz, mut abs_e) = (true, true);
     let mut feed = 50.0f64; // mm/s
@@ -215,7 +215,7 @@ pub(crate) fn scan(text: &str) -> Scan {
             None => (raw, None),
         };
         if let Some(c) = comment {
-            if c == "LAYER_CHANGE" {
+            if c == "LAYER_CHANGE" || c == "CHANGE_LAYER" {
                 in_layers = true;
             } else if let Some(t) = c
                 .strip_prefix("TYPE:")
@@ -386,10 +386,29 @@ pub(crate) fn scan(text: &str) -> Scan {
                     fan = 0.0;
                 }
             }
-            c if c.starts_with("PRINT_START") || c.starts_with("START_PRINT") => {
+            "TURN_OFF_HEATERS" => {
+                set_heater(&mut th, &mut s, n, true, 0.0, false);
+                set_heater(&mut th, &mut s, n, false, 0.0, false);
+            }
+            c if c.starts_with("PRINT_START") || c.starts_with("START_PRINT") || c == "G9111" => {
                 if !printing_started {
                     th.macro_start = true;
                     th.homed = true; // such a macro homes and heats; the check names it
+                    if let Some(t) = macro_temp(
+                        &args,
+                        &[
+                            "EXTRUDER_TEMP",
+                            "EXTRUDER",
+                            "HOTEND",
+                            "NOZZLE_TEMP",
+                            "EXTRUDERTEMP",
+                        ],
+                    ) {
+                        set_heater(&mut th, &mut s, n, true, t, true);
+                    }
+                    if let Some(t) = macro_temp(&args, &["BED_TEMP", "BED", "BEDTEMP"]) {
+                        set_heater(&mut th, &mut s, n, false, t, true);
+                    }
                 }
             }
             c if (c.starts_with("PRINT_END") || c.starts_with("END_PRINT")) && printing_started => {
@@ -399,6 +418,14 @@ pub(crate) fn scan(text: &str) -> Scan {
         }
     }
     s
+}
+
+fn macro_temp(args: &[&str], keys: &[&str]) -> Option<f64> {
+    keys.iter().find_map(|k| {
+        kv(args, k)
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|t| t.is_finite())
+    })
 }
 
 fn set_heater(th: &mut Thermal, s: &mut Scan, line: usize, nozzle: bool, t: f64, wait: bool) {

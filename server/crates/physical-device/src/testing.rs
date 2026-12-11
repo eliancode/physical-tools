@@ -143,6 +143,7 @@ impl FakePrinter {
             },
             profile: PrinterProfile {
                 bed_mm: cfg.bed_mm,
+                bed_origin: [0.0, 0.0],
                 nozzle_mm: cfg.nozzle_mm,
                 preset_family: cfg.preset_family.clone(),
                 materials: cfg.materials.clone(),

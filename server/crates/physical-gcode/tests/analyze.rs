@@ -9,6 +9,7 @@ const GOOD: &str = include_str!("fixtures/cube_cc2_pla.gcode");
 fn cc2() -> PrinterProfile {
     PrinterProfile {
         bed_mm: [256.0, 256.0, 256.0],
+        bed_origin: [0.0, 0.0],
         nozzle_mm: 0.4,
         preset_family: "elegoo-cc2".into(),
         materials: vec!["PLA".into(), "PETG".into(), "ABS".into()],
@@ -483,4 +484,76 @@ fn non_finite_gcode_words_are_ignored() {
     let r = run(&text);
     assert!(r.passed(), "{:#?}", r.failures().collect::<Vec<_>>());
     assert!(r.bounds_mm.iter().all(|v| v.is_finite()));
+}
+
+#[test]
+fn start_print_macro_temperatures_and_turn_off_heaters_are_read() {
+    let gcode = "M140 S0\nM104 S0\nSTART_PRINT EXTRUDER_TEMP=220 BED_TEMP=55\nM83\nM106 S255\n\
+        ;LAYER_CHANGE\n;Z:0.2\nG1 Z0.2 F1200\nG1 X100 Y100 F18000\n\
+        G1 X120 Y100 E0.66 F3000\nG1 X120 Y120 E0.66\nTURN_OFF_HEATERS\n";
+    let r = run(gcode);
+    assert!(r.passed(), "{:#?}", r.failures().collect::<Vec<_>>());
+    assert_eq!((r.max_nozzle_c, r.max_bed_c), (220.0, 55.0));
+
+    // Wrong temperatures inside START_PRINT still fail the thermal and material checks.
+    let bad = gcode.replace("EXTRUDER_TEMP=220", "EXTRUDER_TEMP=275");
+    let r = run(&bad);
+    assert!(failed(&r).contains(&names::NOZZLE_TEMP));
+    assert!(failed(&r).contains(&names::MATERIAL_MATCHES_TEMPS));
+}
+
+#[test]
+fn anycubic_g9111_start_macro_is_read() {
+    let gcode = "G9111 bedTemp=55 extruderTemp=215\nM83\nM106 S255\n\
+        ;LAYER_CHANGE\n;Z:0.2\nG1 Z0.2 F1200\nG1 X100 Y100 F18000\n\
+        G1 X120 Y100 E0.66 F3000\nG1 X120 Y120 E0.66\nM140 S0\nM104 S0\n";
+    let r = run(gcode);
+    assert!(r.passed(), "{:#?}", r.failures().collect::<Vec<_>>());
+    assert_eq!((r.max_nozzle_c, r.max_bed_c), (215.0, 55.0));
+}
+
+#[test]
+fn change_layer_marker_and_pre_layer_flush_work_for_bambu_start_sequences() {
+    // Bambu A1/H2 start sequences flush filament before M190, then wait for both bed and nozzle before `; CHANGE_LAYER`.
+    let gcode = "G28 X\nM140 S65\nM109 S220\nM83\nG1 E10 F200\nM190 S65\nG28\nM109 S220\nM106 P1 S255\n\
+        ; CHANGE_LAYER\nG1 Z0.2 F1200\nG1 X100 Y100 F18000\n\
+        G1 X120 Y100 E0.66 F3000\nG1 X120 Y120 E0.66\nM140 S0\nM104 S0\n";
+    let r = run(gcode);
+    assert!(r.passed(), "{:#?}", r.failures().collect::<Vec<_>>());
+
+    // Dropping M190 before `; CHANGE_LAYER` still fails waits_for_heat.
+    let no_bed_wait = gcode.replace("M190 S65\n", "");
+    assert_eq!(failed(&run(&no_bed_wait)), vec![names::WAITS_FOR_HEAT]);
+}
+
+#[test]
+fn center_origin_beds_and_flashforge_firmware_wrapping_are_checked() {
+    let ad5m = PrinterProfile {
+        bed_mm: [220.0, 220.0, 220.0],
+        bed_origin: [-110.0, -110.0],
+        nozzle_mm: 0.4,
+        preset_family: "flashforge-ad5m".into(),
+        materials: vec!["PLA".into()],
+    };
+    let gcode = "M190 S55\nM109 S220\nG90\nM83\nM106 S255\n\
+        ;LAYER_CHANGE\n;Z:0.2\nG1 Z0.2 F1200\nG1 X-10 Y-10 F18000\n\
+        G1 X10 Y-10 E0.66 F3000\nG1 X10 Y10 E0.66\nM104 S0\n";
+    let r = analyze(gcode, &ad5m, "PLA");
+    assert!(r.passed(), "{:#?}", r.failures().collect::<Vec<_>>());
+    assert!(detail(&r, names::HOMES_FIRST).contains("firmware"));
+    assert!(detail(&r, names::HEATERS_OFF_AT_END).contains("firmware"));
+
+    // Off the centered bed still fails fits_bed.
+    let off_bed = gcode.replace("X10 Y10", "X120 Y10");
+    assert_eq!(
+        failed(&analyze(&off_bed, &ad5m, "PLA")),
+        vec![names::FITS_BED]
+    );
+
+    // Missing M104 S0 still fails heaters_off_at_end even on Flashforge.
+    let no_nozzle_off = gcode.replace("M104 S0\n", "");
+    assert_eq!(
+        failed(&analyze(&no_nozzle_off, &ad5m, "PLA")),
+        vec![names::HEATERS_OFF_AT_END]
+    );
 }

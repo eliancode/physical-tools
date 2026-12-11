@@ -1,0 +1,1180 @@
+{
+  "source": "SoftFever/OrcaSlicer v2.5.2",
+  "printers": [
+    {
+      "family": "anycubic-kobra-2-pro",
+      "vendor": "Anycubic",
+      "machine": "Anycubic Kobra 2 Pro 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "optimal": "0.16mm Optimal @Anycubic Kobra 2 Pro 0.4 nozzle",
+        "standard": "0.20mm Standard @Anycubic Kobra 2 Pro 0.4 nozzle",
+        "extra_draft": "0.28mm Draft @Anycubic Kobra 2 Pro 0.4 nozzle"
+      },
+      "filaments": {
+        "PLA": "Anycubic PLA @Anycubic Kobra 2 Pro 0.4 nozzle",
+        "PETG": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic PETG @System"
+        },
+        "ABS": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic ABS @System"
+        },
+        "ASA": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic ASA @System"
+        },
+        "TPU": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic TPU @System"
+        }
+      }
+    },
+    {
+      "family": "anycubic-kobra-3-max",
+      "vendor": "Anycubic",
+      "machine": "Anycubic Kobra 3 Max 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Standard @Anycubic Kobra 3 Max 0.4 nozzle",
+        "optimal": "0.16mm Standard @Anycubic Kobra 3 Max 0.4 nozzle",
+        "standard": "0.20mm Standard @Anycubic Kobra 3 Max 0.4 nozzle",
+        "draft": "0.24mm Standard @Anycubic Kobra 3 Max 0.4 nozzle",
+        "extra_draft": "0.28mm Standard @Anycubic Kobra 3 Max 0.4 nozzle"
+      },
+      "filaments": {
+        "PLA": "Anycubic PLA @Anycubic Kobra 3 Max 0.4 nozzle",
+        "PETG": "Anycubic PETG @Anycubic Kobra 3 Max 0.4 nozzle",
+        "ABS": "Anycubic ABS @Anycubic Kobra 3 Max 0.4 nozzle",
+        "TPU": "Anycubic TPU @Anycubic Kobra 3 Max 0.4 nozzle"
+      }
+    },
+    {
+      "family": "anycubic-kobra-s1",
+      "vendor": "Anycubic",
+      "machine": "Anycubic Kobra S1 0.4 nozzle",
+      "bed_type": "High Temp Plate",
+      "processes": {
+        "standard": "0.20mm Standard @Anycubic Kobra S1 0.4 nozzle"
+      },
+      "filaments": {
+        "PLA": "Anycubic PLA @Anycubic Kobra S1 0.4 nozzle",
+        "PETG": "Anycubic PETG @Anycubic Kobra S1 0.4 nozzle",
+        "ABS": "Anycubic ABS @Anycubic Kobra S1 0.4 nozzle",
+        "ASA": "Anycubic ASA @Anycubic Kobra S1 0.4 nozzle",
+        "TPU": "Anycubic TPU @Anycubic Kobra S1 0.4 nozzle"
+      }
+    },
+    {
+      "family": "bambu-a1",
+      "vendor": "BBL",
+      "machine": "Bambu Lab A1 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Fine @BBL A1",
+        "optimal": "0.16mm Optimal @BBL A1",
+        "standard": "0.20mm Standard @BBL A1",
+        "strength": "0.20mm Strength @BBL A1",
+        "draft": "0.24mm Draft @BBL A1",
+        "extra_draft": "0.28mm Extra Draft @BBL A1"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @BBL A1",
+        "PETG": "Generic PETG @BBL A1",
+        "ABS": "Generic ABS @BBL A1",
+        "ASA": "Generic ASA @BBL A1",
+        "TPU": "Generic TPU @BBL A1",
+        "PLA-CF": "Generic PLA-CF @BBL A1",
+        "PETG-CF": "Generic PETG-CF @BBL A1",
+        "PA-CF": "Generic PA-CF @BBL A1"
+      }
+    },
+    {
+      "family": "bambu-a1-mini",
+      "vendor": "BBL",
+      "machine": "Bambu Lab A1 mini 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Fine @BBL A1M",
+        "optimal": "0.16mm Optimal @BBL A1M",
+        "standard": "0.20mm Standard @BBL A1M",
+        "strength": "0.20mm Strength @BBL A1M",
+        "draft": "0.24mm Draft @BBL A1M",
+        "extra_draft": "0.28mm Extra Draft @BBL A1M"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @BBL A1M",
+        "PETG": "Generic PETG @BBL A1M",
+        "TPU": "Generic TPU @BBL A1M",
+        "PLA-CF": "Generic PLA-CF @BBL A1M",
+        "PETG-CF": "Generic PETG-CF @BBL A1M"
+      }
+    },
+    {
+      "family": "bambu-h2d",
+      "vendor": "BBL",
+      "machine": "Bambu Lab H2D 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Fine @BBL H2D",
+        "optimal": "0.16mm Balanced Quality @BBL H2D",
+        "standard": "0.20mm Standard @BBL H2D",
+        "strength": "0.20mm Balanced Strength @BBL H2D",
+        "draft": "0.24mm Standard @BBL H2D"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @BBL H2D",
+        "PETG": "Generic PETG @BBL H2D",
+        "ABS": "Generic ABS @BBL H2D",
+        "ASA": "Generic ASA @BBL H2D",
+        "TPU": "Generic TPU @BBL H2D",
+        "PLA-CF": "Generic PLA-CF @BBL H2D",
+        "PETG-CF": "Generic PETG-CF @BBL H2D",
+        "PA-CF": "Generic PA-CF @BBL H2D"
+      }
+    },
+    {
+      "family": "bambu-h2s",
+      "vendor": "BBL",
+      "machine": "Bambu Lab H2S 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm High Quality @BBL H2S",
+        "optimal": "0.16mm High Quality @BBL H2S",
+        "standard": "0.20mm Standard @BBL H2S",
+        "draft": "0.24mm Standard @BBL H2S"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @BBL H2S",
+        "PETG": "Generic PETG @BBL H2S",
+        "ABS": "Generic ABS @BBL H2S 0.4 nozzle",
+        "ASA": "Generic ASA @BBL H2S 0.4 nozzle",
+        "TPU": "Generic TPU @BBL H2S",
+        "PLA-CF": "Generic PLA-CF @BBL H2S",
+        "PETG-CF": "Generic PETG-CF @BBL H2S",
+        "PA-CF": "Generic PA-CF @BBL H2S 0.4 nozzle"
+      }
+    },
+    {
+      "family": "bambu-p1p",
+      "vendor": "BBL",
+      "machine": "Bambu Lab P1P 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Fine @BBL P1P",
+        "optimal": "0.16mm Optimal @BBL P1P",
+        "standard": "0.20mm Standard @BBL P1P",
+        "strength": "0.20mm Strength @BBL P1P",
+        "draft": "0.24mm Draft @BBL P1P",
+        "extra_draft": "0.28mm Extra Draft @BBL P1P"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @BBL P1P",
+        "PETG": "Generic PETG @BBL P1P",
+        "ABS": "Generic ABS @BBL P1P",
+        "ASA": "Generic ASA @BBL P1P",
+        "TPU": "Generic TPU @BBL P1P",
+        "PLA-CF": "Generic PLA-CF @BBL P1P",
+        "PETG-CF": "Generic PETG-CF @BBL P1P",
+        "PA-CF": "Generic PA-CF @BBL P1P"
+      }
+    },
+    {
+      "family": "bambu-p1s",
+      "vendor": "BBL",
+      "machine": "Bambu Lab P1S 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Fine @BBL X1C",
+        "optimal": "0.16mm Optimal @BBL X1C",
+        "standard": "0.20mm Standard @BBL X1C",
+        "strength": "0.20mm Strength @BBL X1C",
+        "draft": "0.24mm Draft @BBL X1C",
+        "extra_draft": "0.28mm Extra Draft @BBL X1C"
+      },
+      "filaments": {
+        "PLA": "Generic PLA",
+        "PETG": "Generic PETG",
+        "ABS": "Generic ABS",
+        "ASA": "Generic ASA",
+        "TPU": "Generic TPU",
+        "PLA-CF": "Generic PLA-CF",
+        "PETG-CF": "Generic PETG-CF @BBL X1C",
+        "PA-CF": "Generic PA-CF"
+      }
+    },
+    {
+      "family": "bambu-p2s",
+      "vendor": "BBL",
+      "machine": "Bambu Lab P2S 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm High Quality @BBL P2S",
+        "optimal": "0.16mm High Quality @BBL P2S",
+        "standard": "0.20mm Standard @BBL P2S",
+        "draft": "0.24mm Standard @BBL P2S"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @BBL P2S",
+        "PETG": "Generic PETG @BBL P2S",
+        "ABS": "Generic ABS @BBL P2S",
+        "ASA": "Generic ASA @BBL P2S",
+        "TPU": "Generic TPU @BBL P2S",
+        "PLA-CF": "Generic PLA-CF @BBL P2S",
+        "PETG-CF": "Generic PETG-CF @BBL P2S",
+        "PA-CF": "Generic PA-CF @BBL P2S"
+      }
+    },
+    {
+      "family": "bambu-x1c",
+      "vendor": "BBL",
+      "machine": "Bambu Lab X1 Carbon 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Fine @BBL X1C",
+        "optimal": "0.16mm Optimal @BBL X1C",
+        "standard": "0.20mm Standard @BBL X1C",
+        "strength": "0.20mm Strength @BBL X1C",
+        "draft": "0.24mm Draft @BBL X1C",
+        "extra_draft": "0.28mm Extra Draft @BBL X1C"
+      },
+      "filaments": {
+        "PLA": "Generic PLA",
+        "PETG": "Generic PETG",
+        "ABS": "Generic ABS",
+        "ASA": "Generic ASA",
+        "TPU": "Generic TPU",
+        "PLA-CF": "Generic PLA-CF",
+        "PETG-CF": "Generic PETG-CF @BBL X1C",
+        "PA-CF": "Generic PA-CF"
+      }
+    },
+    {
+      "family": "bambu-x1e",
+      "vendor": "BBL",
+      "machine": "Bambu Lab X1E 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Fine @BBL X1C",
+        "optimal": "0.16mm Optimal @BBL X1C",
+        "standard": "0.20mm Standard @BBL X1C",
+        "strength": "0.20mm Strength @BBL X1C",
+        "draft": "0.24mm Draft @BBL X1C",
+        "extra_draft": "0.28mm Extra Draft @BBL X1C"
+      },
+      "filaments": {
+        "PLA": "Generic PLA",
+        "PETG": "Generic PETG",
+        "ABS": "Generic ABS @BBL X1E",
+        "ASA": "Generic ASA @BBL X1E",
+        "TPU": "Generic TPU",
+        "PLA-CF": "Generic PLA-CF",
+        "PETG-CF": "Generic PETG-CF @BBL X1C",
+        "PA-CF": "Generic PA-CF @BBL X1E"
+      }
+    },
+    {
+      "family": "creality-ender3-v2",
+      "vendor": "Creality",
+      "machine": "Creality Ender-3 V2 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Fine @Creality Ender3V2",
+        "optimal": "0.15mm Optimal @Creality Ender3V2",
+        "standard": "0.20mm Standard @Creality Ender3V2",
+        "draft": "0.24mm Draft @Creality Ender3V2"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @Creality",
+        "PETG": "Generic PETG @Creality",
+        "ABS": "Generic ABS @Ender-3 V2-all",
+        "ASA": "Generic ASA @Creality",
+        "TPU": "CR-TPU @Ender-3 V2-all",
+        "PLA-CF": "Generic PLA-CF @Creality",
+        "PA-CF": "Generic PA-CF @Creality"
+      }
+    },
+    {
+      "family": "creality-ender3-v3",
+      "vendor": "Creality",
+      "machine": "Creality Ender-3 V3 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Fine @Creality Ender-3 V3",
+        "optimal": "0.16mm Optimal @Creality Ender-3 V3",
+        "standard": "0.20mm Standard @Creality Ender-3 V3",
+        "draft": "0.24mm Draft @Creality Ender-3 V3"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @Ender-3 V3-all",
+        "PETG": "Generic PETG @Ender-3 V3-all",
+        "ABS": "Generic ABS @Creality Ender-3V3-all",
+        "ASA": "Generic ASA @Creality Ender-3V3-all",
+        "TPU": "Generic TPU @Ender-3 V3-all",
+        "PLA-CF": "Generic PLA-CF @Ender-3 V3-all",
+        "PA-CF": "Generic PA-CF @Creality Ender-3V3-all"
+      }
+    },
+    {
+      "family": "creality-ender3-v3-ke",
+      "vendor": "Creality",
+      "machine": "Creality Ender-3 V3 KE 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Fine @Creality Ender3V3KE",
+        "optimal": "0.16mm Optimal @Creality Ender3V3KE",
+        "standard": "0.20mm Standard @Creality Ender3V3KE",
+        "draft": "0.24mm Draft @Creality Ender3V3KE"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @Creality Ender-3V3-all",
+        "PETG": "Generic PETG @Creality Ender-3V3-all",
+        "ABS": "Generic ABS @Creality Ender-3V3-all",
+        "ASA": "Generic ASA @Creality Ender-3V3-all",
+        "TPU": "Generic TPU @Creality Ender-3V3-all"
+      }
+    },
+    {
+      "family": "creality-ender3-v3-se",
+      "vendor": "Creality",
+      "machine": "Creality Ender-3 V3 SE 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Fine @Creality Ender3V3SE 0.4",
+        "optimal": "0.16mm Optimal @Creality Ender3V3SE 0.4",
+        "standard": "0.20mm Standard @Creality Ender3V3SE 0.4",
+        "draft": "0.24mm Draft @Creality Ender3V3SE 0.4"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @Creality Ender-3V3-all",
+        "PETG": "Generic PETG @Ender-3 V3 SE-all",
+        "ABS": "Generic ABS @Creality Ender-3V3-all",
+        "ASA": "Generic ASA @Creality Ender-3V3-all",
+        "TPU": "Generic TPU @Ender-3 V3 SE-all"
+      }
+    },
+    {
+      "family": "creality-hi",
+      "vendor": "Creality",
+      "machine": "Creality Hi 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Fine @Creality Hi",
+        "optimal": "0.16mm Optimal @Creality Hi",
+        "standard": "0.20mm Standard @Creality Hi",
+        "draft": "0.24mm Draft @Creality Hi",
+        "extra_draft": "0.28mm SuperDraft @Creality Hi 0.4 nozzle"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @Creality Hi-all",
+        "PETG": "Generic PETG @Hi-all",
+        "ABS": "Generic ABS @Hi-all",
+        "ASA": "Generic ASA @Creality Hi-all",
+        "TPU": "Generic TPU @Creality Hi-all",
+        "PLA-CF": "Generic PLA-CF @Creality Hi-all",
+        "PETG-CF": "Generic PETG-CF @Creality Hi-all"
+      }
+    },
+    {
+      "family": "creality-k1",
+      "vendor": "Creality",
+      "machine": "Creality K1 (0.4 nozzle)",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Fine @Creality K1 (0.4 nozzle)",
+        "optimal": "0.16mm Optimal @Creality K1 (0.4 nozzle)",
+        "standard": "0.20mm Standard @Creality K1 (0.4 nozzle)",
+        "draft": "0.24mm Draft @Creality K1 (0.4 nozzle)"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @Creality K1-all",
+        "PETG": "Generic PETG @Creality K1-all",
+        "ABS": "Generic ABS @Creality K1-all",
+        "ASA": "Generic ASA @Creality K1-all",
+        "TPU": "Generic TPU @Creality K1-all",
+        "PLA-CF": "Generic PLA-CF @Creality K1-all",
+        "PA-CF": "Generic PA-CF @Creality K1-all"
+      }
+    },
+    {
+      "family": "creality-k1-max",
+      "vendor": "Creality",
+      "machine": "Creality K1 Max (0.4 nozzle)",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Fine @Creality K1Max (0.4 nozzle)",
+        "optimal": "0.16mm Optimal @Creality K1Max (0.4 nozzle)",
+        "standard": "0.20mm Standard @Creality K1Max (0.4 nozzle)",
+        "draft": "0.24mm Draft @Creality K1Max (0.4 nozzle)"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @Creality K1-all",
+        "PETG": "Generic PETG @Creality K1-all",
+        "ABS": "Generic ABS @Creality K1-all",
+        "ASA": "Generic ASA @Creality K1-all",
+        "TPU": "Generic TPU @Creality K1-all",
+        "PLA-CF": "Generic PLA-CF @Creality K1-all",
+        "PA-CF": "Generic PA-CF @Creality K1-all"
+      }
+    },
+    {
+      "family": "creality-k1c",
+      "vendor": "Creality",
+      "machine": "Creality K1C 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Fine @Creality K1C",
+        "optimal": "0.16mm Optimal @Creality K1C",
+        "standard": "0.20mm Standard @Creality K1C",
+        "draft": "0.24mm Draft @Creality K1C"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @K1C-all",
+        "PETG": "Generic PETG @K1C-all",
+        "ABS": "Generic ABS @K1C-all",
+        "ASA": "Generic ASA @K1C-all",
+        "TPU": "Generic TPU @K1C-all",
+        "PLA-CF": "Generic PLA-CF @K1C-all",
+        "PETG-CF": "Generic PETG-CF @K1C-all",
+        "PA-CF": "Generic PA-CF @K1C-all"
+      }
+    },
+    {
+      "family": "creality-k2-plus",
+      "vendor": "Creality",
+      "machine": "Creality K2 Plus 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Detail @Creality K2 Plus 0.4 nozzle",
+        "optimal": "0.16mm Optimal @Creality K2 Plus 0.4 nozzle",
+        "standard": "0.20mm Standard @Creality K2 Plus 0.4 nozzle",
+        "strength": "0.20mm Strength @Creality K2 Plus 0.4 nozzle",
+        "draft": "0.24mm Draft @Creality K2 Plus 0.4 nozzle",
+        "extra_draft": "0.28mm SuperDraft @Creality K2 Plus 0.4 nozzle"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @K2 Plus-all",
+        "PETG": "Generic PETG @K2 Plus-all",
+        "ABS": "Generic ABS @K2 Plus-all",
+        "ASA": "Generic ASA @K2 Plus-all",
+        "TPU": "Generic TPU @K2 Plus-all",
+        "PLA-CF": "Generic PLA-CF @K2 Plus-all",
+        "PETG-CF": "Generic PETG-CF @K2 Plus-all",
+        "PA-CF": "Generic PAHT-CF @K2 Plus-all"
+      }
+    },
+    {
+      "family": "creality-k2-pro",
+      "vendor": "Creality",
+      "machine": "Creality K2 Pro 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Detail @Creality K2 Pro 0.4 nozzle",
+        "optimal": "0.16mm Optimal @Creality K2 Pro 0.4 nozzle",
+        "standard": "0.20mm Standard @Creality K2 Pro 0.4 nozzle",
+        "draft": "0.24mm Draft @Creality K2 Pro 0.4 nozzle",
+        "extra_draft": "0.28mm SuperDraft @Creality K2 Pro 0.4 nozzle"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @K2 Pro-all",
+        "PETG": "Generic PETG @K2 Pro-all",
+        "ABS": "Generic ABS @K2 Pro-all",
+        "ASA": "Generic ASA @K2 Pro-all",
+        "TPU": "Generic TPU @K2 Pro-all",
+        "PLA-CF": "Generic PLA-CF @K2 Pro-all",
+        "PETG-CF": "Generic PETG-CF @K2 Pro-all",
+        "PA-CF": "Generic PA-CF @Creality K2-all"
+      }
+    },
+    {
+      "family": "elegoo-cc",
+      "vendor": "Elegoo",
+      "machine": "Elegoo Centauri Carbon 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Fine @Elegoo CC 0.4 nozzle",
+        "optimal": "0.16mm Optimal @Elegoo CC 0.4 nozzle",
+        "standard": "0.20mm Standard @Elegoo CC 0.4 nozzle",
+        "strength": "0.20mm Strength @Elegoo CC 0.4 nozzle",
+        "draft": "0.24mm Draft @Elegoo CC 0.4 nozzle",
+        "extra_draft": "0.28mm Extra Draft @Elegoo CC 0.4 nozzle"
+      },
+      "filaments": {
+        "PLA": "Elegoo PLA @ECC",
+        "PETG": "Elegoo PETG @ECC",
+        "ABS": "Elegoo ABS @ECC",
+        "ASA": "Elegoo ASA @ECC",
+        "TPU": "Elegoo TPU 95A @ECC",
+        "PLA-CF": "Elegoo PLA-CF @ECC",
+        "PETG-CF": "Generic PETG-CF @Elegoo Centauri",
+        "PA-CF": "Elegoo PAHT-CF @ECC"
+      }
+    },
+    {
+      "family": "elegoo-cc2",
+      "vendor": "Elegoo",
+      "machine": "Elegoo Centauri Carbon 2 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Fine @Elegoo CC2 0.4 nozzle",
+        "optimal": "0.16mm Optimal @Elegoo CC2 0.4 nozzle",
+        "standard": "0.20mm Standard @Elegoo CC2 0.4 nozzle",
+        "strength": "0.20mm Strength @Elegoo CC2 0.4 nozzle",
+        "draft": "0.24mm Draft @Elegoo CC2 0.4 nozzle",
+        "extra_draft": "0.28mm Extra Draft @Elegoo CC2 0.4 nozzle"
+      },
+      "filaments": {
+        "PLA": "Elegoo PLA @ECC2",
+        "PETG": "Elegoo PETG @ECC2",
+        "ABS": "Elegoo ABS @ECC2",
+        "ASA": "Elegoo ASA @ECC2",
+        "TPU": "Elegoo TPU 95A @ECC2",
+        "PLA-CF": "Elegoo PLA-CF @ECC2",
+        "PETG-CF": "Elegoo PETG-CF @ECC2",
+        "PA-CF": "Elegoo PAHT-CF @ECC2"
+      }
+    },
+    {
+      "family": "elegoo-neptune3-pro",
+      "vendor": "Elegoo",
+      "machine": "Elegoo Neptune 3 Pro 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Fine @Elegoo N3Pro 0.4 nozzle",
+        "optimal": "0.16mm Optimal @Elegoo N3Pro 0.4 nozzle",
+        "standard": "0.20mm Standard @Elegoo N3Pro 0.4 nozzle",
+        "strength": "0.20mm Strength @Elegoo N3Pro 0.4 nozzle",
+        "draft": "0.24mm Draft @Elegoo N3Pro 0.4 nozzle",
+        "extra_draft": "0.28mm Extra Draft @Elegoo N3Pro 0.4 nozzle"
+      },
+      "filaments": {
+        "PLA": "Elegoo PLA @EN3 Series",
+        "PETG": "Elegoo PETG @EN3 Series",
+        "ABS": "Generic ABS @Elegoo",
+        "ASA": "Generic ASA @Elegoo",
+        "TPU": "Elegoo TPU 95A @EN3 Series",
+        "PLA-CF": "Elegoo PLA-CF @EN3 Series",
+        "PETG-CF": "Elegoo PETG-CF @EN3 Series"
+      }
+    },
+    {
+      "family": "elegoo-neptune4-max",
+      "vendor": "Elegoo",
+      "machine": "Elegoo Neptune 4 Max 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Fine @Elegoo N4Max 0.4 nozzle",
+        "optimal": "0.16mm Optimal @Elegoo N4Max 0.4 nozzle",
+        "standard": "0.20mm Standard @Elegoo N4Max 0.4 nozzle",
+        "strength": "0.20mm Strength @Elegoo N4Max 0.4 nozzle",
+        "draft": "0.24mm Draft @Elegoo N4Max 0.4 nozzle",
+        "extra_draft": "0.28mm Extra Draft @Elegoo N4Max 0.4 nozzle"
+      },
+      "filaments": {
+        "PLA": "Elegoo PLA @EN4 Series",
+        "PETG": "Elegoo PETG @EN4 Series",
+        "ABS": "Generic ABS @Elegoo",
+        "ASA": "Elegoo ASA @EN4 Series",
+        "TPU": "Elegoo TPU 95A @EN4 Series",
+        "PLA-CF": "Elegoo PLA-CF @EN4 Series",
+        "PETG-CF": "Elegoo PETG-CF @EN4 Series"
+      }
+    },
+    {
+      "family": "elegoo-neptune4-pro",
+      "vendor": "Elegoo",
+      "machine": "Elegoo Neptune 4 Pro 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Fine @Elegoo N4Pro 0.4 nozzle",
+        "optimal": "0.16mm Optimal @Elegoo N4Pro 0.4 nozzle",
+        "standard": "0.20mm Standard @Elegoo N4Pro 0.4 nozzle",
+        "strength": "0.20mm Strength @Elegoo N4Pro 0.4 nozzle",
+        "draft": "0.24mm Draft @Elegoo N4Pro 0.4 nozzle",
+        "extra_draft": "0.28mm Extra Draft @Elegoo N4Pro 0.4 nozzle"
+      },
+      "filaments": {
+        "PLA": "Elegoo PLA @EN4 Series",
+        "PETG": "Elegoo PETG @EN4 Series",
+        "ABS": "Generic ABS @Elegoo",
+        "ASA": "Elegoo ASA @EN4 Series",
+        "TPU": "Elegoo TPU 95A @EN4 Series",
+        "PLA-CF": "Elegoo PLA-CF @EN4 Series",
+        "PETG-CF": "Elegoo PETG-CF @EN4 Series"
+      }
+    },
+    {
+      "family": "flashforge-ad5m",
+      "vendor": "Flashforge",
+      "machine": "Flashforge Adventurer 5M 0.4 Nozzle",
+      "bed_type": "High Temp Plate",
+      "processes": {
+        "fine": "0.12mm Fine @Flashforge AD5M 0.4 Nozzle",
+        "standard": "0.20mm Standard @Flashforge AD5M 0.4 Nozzle",
+        "draft": "0.24mm Draft @Flashforge AD5M 0.4 Nozzle"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @Flashforge",
+        "PETG": "Generic PETG @Flashforge",
+        "ABS": "Generic ABS @Flashforge",
+        "ASA": "Generic ASA @Flashforge",
+        "TPU": "Generic TPU @Flashforge",
+        "PLA-CF": "Generic PLA-CF10 @Flashforge",
+        "PETG-CF": "Generic PETG-CF10 @Flashforge",
+        "PA-CF": "Flashforge PA12-CF"
+      }
+    },
+    {
+      "family": "flashforge-ad5m-pro",
+      "vendor": "Flashforge",
+      "machine": "Flashforge Adventurer 5M Pro 0.4 Nozzle",
+      "bed_type": "High Temp Plate",
+      "processes": {
+        "fine": "0.12mm Fine @Flashforge AD5M Pro 0.4 Nozzle",
+        "standard": "0.20mm Standard @Flashforge AD5M Pro 0.4 Nozzle",
+        "draft": "0.24mm Draft @Flashforge AD5M Pro 0.4 Nozzle"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @Flashforge",
+        "PETG": "Generic PETG @Flashforge",
+        "ABS": "Generic ABS @Flashforge",
+        "ASA": "Generic ASA @Flashforge",
+        "TPU": "Generic TPU @Flashforge",
+        "PLA-CF": "Generic PLA-CF10 @Flashforge",
+        "PETG-CF": "Generic PETG-CF10 @Flashforge",
+        "PA-CF": "Flashforge PA12-CF"
+      }
+    },
+    {
+      "family": "flashforge-ad5x",
+      "vendor": "Flashforge",
+      "machine": "Flashforge AD5X 0.4 nozzle",
+      "bed_type": "High Temp Plate",
+      "processes": {
+        "optimal": "0.16mm Standard @FF AD5X",
+        "standard": "0.20mm Standard @FF AD5X",
+        "draft": "0.24mm Draft @FF AD5X"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @Flashforge",
+        "PETG": "Generic PETG @Flashforge",
+        "ABS": "Generic ABS @Flashforge",
+        "ASA": "Generic ASA @Flashforge",
+        "TPU": "Flashforge TPU 95A @FF AD5X",
+        "PLA-CF": "Flashforge PLA-CF @FF AD5X",
+        "PETG-CF": "Flashforge PETG-CF @FF AD5X",
+        "PA-CF": "Flashforge PA12-CF"
+      }
+    },
+    {
+      "family": "prusa-core-one",
+      "vendor": "Prusa",
+      "machine": "Prusa CORE One 0.4 nozzle",
+      "bed_type": "High Temp Plate",
+      "processes": {
+        "fine": "0.10mm FAST DETAIL @CORE One 0.4",
+        "optimal": "0.15mm STRUCTURAL @CORE One 0.4",
+        "standard": "0.20mm SPEED @CORE One 0.4",
+        "strength": "0.20mm STRUCTURAL @CORE One 0.4"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @Prusa CORE One",
+        "PETG": "Generic PETG @Prusa CORE One",
+        "ABS": "Generic ABS @Prusa CORE One",
+        "ASA": "Generic ASA @Prusa CORE One",
+        "TPU": "Generic TPU @Prusa CORE One"
+      }
+    },
+    {
+      "family": "prusa-core-one-l",
+      "vendor": "Prusa",
+      "machine": "Prusa CORE One L 0.4 nozzle",
+      "bed_type": "High Temp Plate",
+      "processes": {
+        "fine": "0.10mm FAST DETAIL @CORE One L 0.4",
+        "optimal": "0.15mm STRUCTURAL @CORE One L 0.4",
+        "standard": "0.20mm SPEED @CORE One L 0.4",
+        "strength": "0.20mm STRUCTURAL @CORE One L 0.4"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @Prusa CORE One",
+        "PETG": "Generic PETG @Prusa CORE One",
+        "ABS": "Generic ABS @Prusa CORE One",
+        "ASA": "Generic ASA @Prusa CORE One",
+        "TPU": "Generic TPU @Prusa CORE One"
+      }
+    },
+    {
+      "family": "prusa-mini",
+      "vendor": "Prusa",
+      "machine": "Prusa MINIIS 0.4 nozzle",
+      "bed_type": "High Temp Plate",
+      "processes": {
+        "fine": "0.10mm Speed @MINIIS",
+        "optimal": "0.15mm Standard @MINIIS",
+        "standard": "0.20mm Standard @MINIIS"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @Prusa MINIIS",
+        "PETG": "Generic PETG @Prusa MINIIS",
+        "ABS": "Generic ABS @Prusa MINIIS",
+        "ASA": "Generic ASA @Prusa MINIIS",
+        "TPU": "Generic TPU @Prusa MINIIS",
+        "PLA-CF": "Generic PLA-CF @Prusa MINIIS",
+        "PA-CF": "Generic PA-CF @Prusa MINIIS"
+      }
+    },
+    {
+      "family": "prusa-mk3.5",
+      "vendor": "Prusa",
+      "machine": "Prusa MK3.5 0.4 nozzle",
+      "bed_type": "High Temp Plate",
+      "processes": {
+        "fine": "0.10mm Speed @MK3.5",
+        "optimal": "0.15mm Standard @MK3.5",
+        "standard": "0.20mm Standard @MK3.5"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @Prusa MK3.5",
+        "PETG": "Generic PETG @Prusa MK3.5",
+        "ABS": "Generic ABS @Prusa MK3.5",
+        "ASA": "Generic ASA @Prusa MK3.5",
+        "TPU": "Generic TPU @Prusa MK3.5",
+        "PLA-CF": "Generic PLA-CF @Prusa MK3.5",
+        "PA-CF": "Generic PA-CF @Prusa MK3.5"
+      }
+    },
+    {
+      "family": "prusa-mk3s",
+      "vendor": "Prusa",
+      "machine": "Prusa MK3S 0.4 nozzle",
+      "bed_type": "High Temp Plate",
+      "processes": {
+        "fine": "0.10mm Detail @MK3S 0.4",
+        "optimal": "0.15mm Quality @MK3S 0.4",
+        "standard": "0.20mm Standard @MK3S 0.4",
+        "extra_draft": "0.30mm Draft @MK3S 0.4"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @Prusa",
+        "PETG": "Generic PETG @Prusa",
+        "ABS": "Generic ABS @Prusa",
+        "ASA": "Generic ASA @Prusa",
+        "TPU": "Generic TPU @Prusa",
+        "PLA-CF": "Generic PLA-CF @Prusa",
+        "PA-CF": "Generic PA-CF @Prusa"
+      }
+    },
+    {
+      "family": "prusa-mk4",
+      "vendor": "Prusa",
+      "machine": "Prusa MK4 0.4 nozzle",
+      "bed_type": "High Temp Plate",
+      "processes": {
+        "fine": "0.12mm Standard @MK4",
+        "optimal": "0.16mm Standard @MK4",
+        "standard": "0.20mm Standard @MK4",
+        "draft": "0.24mm Standard @MK4",
+        "extra_draft": "0.28mm Standard @MK4"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @Prusa MK4",
+        "PETG": "Generic PETG @Prusa MK4",
+        "ABS": "Generic ABS @Prusa MK4",
+        "ASA": "Generic ASA @Prusa MK4",
+        "TPU": "Generic TPU @Prusa MK4",
+        "PLA-CF": "Generic PLA-CF @Prusa",
+        "PA-CF": "Generic PA-CF @Prusa"
+      }
+    },
+    {
+      "family": "prusa-mk4s",
+      "vendor": "Prusa",
+      "machine": "Prusa MK4S 0.4 nozzle",
+      "bed_type": "High Temp Plate",
+      "processes": {
+        "fine": "0.10mm FAST DETAIL @MK4S 0.4",
+        "optimal": "0.15mm STRUCTURAL @MK4S 0.4",
+        "standard": "0.20mm SPEED @MK4S 0.4",
+        "strength": "0.20mm STRUCTURAL @MK4S 0.4"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @Prusa MK4S",
+        "PETG": "Generic PETG @Prusa MK4S",
+        "ABS": "Generic ABS @Prusa MK4S",
+        "ASA": "Generic ASA @Prusa MK4S",
+        "TPU": "Generic TPU @Prusa MK4S"
+      }
+    },
+    {
+      "family": "prusa-xl",
+      "vendor": "Prusa",
+      "machine": "Prusa XL 0.4 nozzle",
+      "bed_type": "High Temp Plate",
+      "processes": {
+        "fine": "0.10mm FastDetail @Prusa XL 0.4",
+        "optimal": "0.15mm Structural @Prusa XL 0.4",
+        "standard": "0.20mm Speed @Prusa XL 0.4",
+        "strength": "0.20mm Structural @Prusa XL 0.4",
+        "draft": "0.25mm Structural @Prusa XL 0.4"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @Prusa XL",
+        "PETG": "Generic PETG @Prusa XL",
+        "ABS": "Generic ABS @Prusa XL",
+        "ASA": "Prusament ASA @XL",
+        "TPU": "Generic FLEX @Prusa XL"
+      }
+    },
+    {
+      "family": "qidi-plus4",
+      "vendor": "Qidi",
+      "machine": "Qidi X-Plus 4 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Fine @Qidi XPlus4",
+        "optimal": "0.16mm Optimal @Qidi XPlus4",
+        "standard": "0.20mm Standard @Qidi XPlus4",
+        "draft": "0.24mm Draft @Qidi XPlus4",
+        "extra_draft": "0.28mm Extra Draft @Qidi XPlus4"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @Qidi X-Plus 4 0.4 nozzle",
+        "PETG": "Generic PETG @Qidi X-Plus 4 0.4 nozzle",
+        "ABS": "Generic ABS @Qidi X-Plus 4 0.4 nozzle",
+        "ASA": "Generic ASA @Qidi X-Plus 4 0.4 nozzle",
+        "TPU": "Generic TPU 95A @Qidi",
+        "PLA-CF": "Generic PLA-CF @Qidi",
+        "PETG-CF": "QIDI PETG-CF @Qidi X-Plus 4 0.4 nozzle",
+        "PA-CF": "Generic PA-CF @Qidi"
+      }
+    },
+    {
+      "family": "qidi-q1-pro",
+      "vendor": "Qidi",
+      "machine": "Qidi Q1 Pro 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Fine @Qidi Q1 Pro",
+        "optimal": "0.16mm Optimal @Qidi Q1 Pro",
+        "standard": "0.20mm Standard @Qidi Q1 Pro",
+        "draft": "0.24mm Draft @Qidi Q1 Pro",
+        "extra_draft": "0.28mm Extra Draft @Qidi Q1 Pro"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @Qidi Q1 Pro 0.4 nozzle",
+        "PETG": "Generic PETG @Qidi Q1 Pro 0.4 nozzle",
+        "ABS": "Generic ABS @Qidi Q1 Pro 0.4 nozzle",
+        "ASA": "Generic ASA @Qidi Q1 Pro 0.4 nozzle",
+        "TPU": "Generic TPU 95A @Qidi",
+        "PLA-CF": "Generic PLA-CF @Qidi",
+        "PETG-CF": "QIDI PETG-CF @Qidi Q1 Pro 0.4 nozzle",
+        "PA-CF": "Generic PA-CF @Qidi"
+      }
+    },
+    {
+      "family": "qidi-q2",
+      "vendor": "Qidi",
+      "machine": "Qidi Q2 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Fine @Qidi Q2",
+        "optimal": "0.16mm Optimal @Qidi Q2",
+        "standard": "0.20mm Standard @Qidi Q2",
+        "draft": "0.24mm Draft @Qidi Q2",
+        "extra_draft": "0.28mm Extra Draft @Qidi Q2"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @Qidi Q2 0.4 nozzle",
+        "PETG": "Generic PETG @Qidi Q2 0.4 nozzle",
+        "ABS": "Generic ABS @Qidi Q2 0.4 nozzle",
+        "ASA": "QIDI ASA @Qidi Q2 0.4 nozzle",
+        "TPU": "Generic TPU 95A @Qidi Q2 0.4 nozzle",
+        "PLA-CF": "QIDI PLA-CF @Qidi Q2 0.4 nozzle",
+        "PETG-CF": "QIDI PETG-CF @Qidi Q2 0.4 nozzle",
+        "PA-CF": "Generic PA-CF @Qidi"
+      }
+    },
+    {
+      "family": "qidi-xmax3",
+      "vendor": "Qidi",
+      "machine": "Qidi X-Max 3 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Fine @Qidi XMax3",
+        "optimal": "0.16mm Optimal @Qidi XMax3",
+        "standard": "0.20mm Standard @Qidi XMax3",
+        "draft": "0.24mm Draft @Qidi XMax3",
+        "extra_draft": "0.28mm Extra Draft @Qidi XMax3"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @Qidi",
+        "PETG": "Generic PETG @Qidi",
+        "ABS": "Generic ABS @Qidi",
+        "ASA": "Generic ASA @Qidi",
+        "TPU": "Generic TPU @Qidi",
+        "PLA-CF": "Generic PLA-CF @Qidi",
+        "PETG-CF": "Generic PETG-CF @Qidi",
+        "PA-CF": "Generic PA-CF @Qidi"
+      }
+    },
+    {
+      "family": "ratrig-vcore4-300",
+      "vendor": "Ratrig",
+      "machine": "RatRig V-Core 4 300 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "standard": "0.20mm Quality @RatRig V-Core 4 0.4",
+        "draft": "0.25mm Quality Speed @RatRig V-Core 4 0.4"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @RatRig",
+        "PETG": "Generic PETG @RatRig",
+        "ABS": "Generic ABS @RatRig",
+        "ASA": "Generic ASA @RatRig",
+        "TPU": "Generic TPU @RatRig",
+        "PLA-CF": "Generic PLA-CF @RatRig",
+        "PA-CF": "Generic PA-CF @RatRig"
+      }
+    },
+    {
+      "family": "sovol-sv06-ace",
+      "vendor": "Sovol",
+      "machine": "Sovol SV06 ACE 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Quality @Sovol SV06 ACE",
+        "standard": "0.20mm Standard @Sovol SV06 ACE",
+        "extra_draft": "0.28mm Fast @Sovol SV06 ACE"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @Sovol SV06 ACE",
+        "PETG": "Generic PETG @Sovol SV06 ACE",
+        "ABS": "Generic ABS @Sovol SV06 ACE",
+        "TPU": "Generic TPU @Sovol SV06 ACE"
+      }
+    },
+    {
+      "family": "sovol-sv08",
+      "vendor": "Sovol",
+      "machine": "Sovol SV08 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "optimal": "0.18mm Optimal @Sovol SV08",
+        "standard": "0.20mm Standard @Sovol SV08 0.4 nozzle"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @Sovol SV08",
+        "PETG": "Generic PETG @Sovol SV08",
+        "ABS": "Generic ABS @Sovol SV08",
+        "TPU": "Generic TPU @Sovol SV08"
+      }
+    },
+    {
+      "family": "sovol-zero",
+      "vendor": "Sovol",
+      "machine": "Sovol Zero 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Quality @Sovol Zero 0.4 nozzle",
+        "standard": "0.20mm Standard @Sovol Zero 0.4 nozzle",
+        "extra_draft": "0.28mm Fast @Sovol Zero 0.4 nozzle"
+      },
+      "filaments": {
+        "PLA": "Generic PLA @Sovol Zero",
+        "PETG": "Generic PETG @Sovol Zero",
+        "ABS": "Generic ABS @Sovol Zero",
+        "TPU": "Generic TPU @Sovol Zero"
+      }
+    },
+    {
+      "family": "voron-0.1",
+      "vendor": "Voron",
+      "machine": "Voron 0.1 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Fine @Voron",
+        "optimal": "0.15mm Optimal @Voron",
+        "standard": "0.20mm Standard @Voron",
+        "draft": "0.24mm Draft @Voron",
+        "extra_draft": "0.28mm Extra Draft @Voron"
+      },
+      "filaments": {
+        "PLA": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic PLA @System"
+        },
+        "PETG": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic PETG @System"
+        },
+        "ABS": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic ABS @System"
+        },
+        "ASA": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic ASA @System"
+        },
+        "TPU": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic TPU @System"
+        },
+        "PLA-CF": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic PLA-CF @System"
+        },
+        "PETG-CF": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic PETG-CF @System"
+        },
+        "PA-CF": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic PA-CF @System"
+        }
+      }
+    },
+    {
+      "family": "voron-2.4-300",
+      "vendor": "Voron",
+      "machine": "Voron 2.4 300 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Fine @Voron",
+        "optimal": "0.15mm Optimal @Voron",
+        "standard": "0.20mm Standard @Voron",
+        "draft": "0.24mm Draft @Voron",
+        "extra_draft": "0.28mm Extra Draft @Voron"
+      },
+      "filaments": {
+        "PLA": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic PLA @System"
+        },
+        "PETG": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic PETG @System"
+        },
+        "ABS": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic ABS @System"
+        },
+        "ASA": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic ASA @System"
+        },
+        "TPU": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic TPU @System"
+        },
+        "PLA-CF": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic PLA-CF @System"
+        },
+        "PETG-CF": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic PETG-CF @System"
+        },
+        "PA-CF": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic PA-CF @System"
+        }
+      }
+    },
+    {
+      "family": "voron-2.4-350",
+      "vendor": "Voron",
+      "machine": "Voron 2.4 350 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Fine @Voron",
+        "optimal": "0.15mm Optimal @Voron",
+        "standard": "0.20mm Standard @Voron",
+        "draft": "0.24mm Draft @Voron",
+        "extra_draft": "0.28mm Extra Draft @Voron"
+      },
+      "filaments": {
+        "PLA": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic PLA @System"
+        },
+        "PETG": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic PETG @System"
+        },
+        "ABS": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic ABS @System"
+        },
+        "ASA": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic ASA @System"
+        },
+        "TPU": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic TPU @System"
+        },
+        "PLA-CF": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic PLA-CF @System"
+        },
+        "PETG-CF": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic PETG-CF @System"
+        },
+        "PA-CF": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic PA-CF @System"
+        }
+      }
+    },
+    {
+      "family": "voron-trident-300",
+      "vendor": "Voron",
+      "machine": "Voron Trident 300 0.4 nozzle",
+      "bed_type": "Textured PEI Plate",
+      "processes": {
+        "fine": "0.12mm Fine @Voron",
+        "optimal": "0.15mm Optimal @Voron",
+        "standard": "0.20mm Standard @Voron",
+        "draft": "0.24mm Draft @Voron",
+        "extra_draft": "0.28mm Extra Draft @Voron"
+      },
+      "filaments": {
+        "PLA": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic PLA @System"
+        },
+        "PETG": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic PETG @System"
+        },
+        "ABS": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic ABS @System"
+        },
+        "ASA": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic ASA @System"
+        },
+        "TPU": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic TPU @System"
+        },
+        "PLA-CF": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic PLA-CF @System"
+        },
+        "PETG-CF": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic PETG-CF @System"
+        },
+        "PA-CF": {
+          "vendor": "OrcaFilamentLibrary",
+          "name": "Generic PA-CF @System"
+        }
+      }
+    }
+  ]
+}

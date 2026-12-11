@@ -24,6 +24,10 @@ base64.workspace = true
 image.workspace = true
 zip.workspace = true
 
+[build-dependencies]
+serde_json.workspace = true
+zip.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true
 sha2.workspace = true

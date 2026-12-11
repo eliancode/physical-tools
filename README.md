@@ -135,8 +135,10 @@ on your machine: [server/docs/install.md](server/docs/install.md).
 
 ## Hardware and status
 
-**Printers:** the Elegoo Centauri Carbon 2 (LAN-only MQTT) is built in. Other printers can be added without forking
-through the [device plugin protocol](server/docs/device-plugin-protocol.md).
+**Printers:** the Elegoo Centauri Carbon 2 (LAN-only MQTT) is built in; other printers can be added without forking
+through the [device plugin protocol](server/docs/device-plugin-protocol.md). Stock OrcaSlicer presets for 50 common
+printers (Bambu Lab, Prusa, Creality, Elegoo, Voron, Qidi, Anycubic, Sovol, Flashforge, RatRig) are bundled in
+`server/presets/`.
 
 **Status: early (v0.0.1), used for real prints on one machine.** Verified against a real printer: discovery, login,
 status, upload, start, a complete print and the filament deduction. Not yet verified against hardware: pause, resume
@@ -161,12 +163,12 @@ contribution: write a plugin or a driver.
 ## License
 
 [MIT](LICENSE) for the code. The printer presets in `server/presets/` are flattened from
-[OrcaSlicer](https://github.com/SoftFever/OrcaSlicer)'s Elegoo profiles and stay under OrcaSlicer's license (AGPL-3.0).
+[OrcaSlicer](https://github.com/SoftFever/OrcaSlicer)'s stock printer profiles and stay under OrcaSlicer's license (AGPL-3.0).
 
 ## Credits
 
 [T3 Code](https://github.com/pingdotgg/t3code) (the harness this is built to work inside),
-[OrcaSlicer](https://github.com/SoftFever/OrcaSlicer) and Elegoo's stock presets,
+[OrcaSlicer](https://github.com/SoftFever/OrcaSlicer) and its stock printer presets,
 [build123d](https://github.com/gumyr/build123d), [three.js](https://threejs.org) for the viewer, and the
 elegoo-homeassistant project's notes on the Centauri
 Carbon's protocol.

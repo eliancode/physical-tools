@@ -93,6 +93,14 @@ pub trait Slicer: Send + Sync {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PresetFamily {
     pub family: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bed_mm: Option<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bed_origin: Option<[f32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nozzle_mm: Option<f32>,
     pub materials: Vec<String>,
     pub qualities: Vec<Quality>,
 }

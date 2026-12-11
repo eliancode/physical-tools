@@ -174,6 +174,7 @@ impl FakePrinter {
             },
             profile: PrinterProfile {
                 bed_mm: [256.0, 256.0, 256.0],
+                bed_origin: [0.0, 0.0],
                 nozzle_mm: 0.4,
                 preset_family: "fake".into(),
                 materials: vec!["PLA".into(), "PETG".into()],

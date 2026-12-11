@@ -1,6 +1,6 @@
-//! What each filament needs: temperature windows, density and cooling. The windows follow Elegoo's CC2 filament
-//! presets (`presets/elegoo-cc2/filament_*.json`) with a little slack, so a file sliced with those presets passes
-//! and one with the wrong filament's temperatures does not.
+//! What each filament needs: temperature windows, density and cooling. The windows follow the vendored
+//! OrcaSlicer filament presets (`server/presets/*/filament_*.json`) with a little slack, so a file sliced with
+//! those presets passes and one with the wrong filament's temperatures does not.
 
 /// Filament diameter in mm.
 pub const FILAMENT_DIAMETER_MM: f64 = 1.75;
@@ -54,7 +54,7 @@ pub const MATERIALS: &[Material] = &[
     },
     Material {
         name: "PETG",
-        nozzle_c: (230.0, 270.0),
+        nozzle_c: (220.0, 270.0),
         bed_c: (55.0, 90.0),
         density: 1.27,
         cooling: LIGHT,
@@ -89,7 +89,7 @@ pub const MATERIALS: &[Material] = &[
     },
     Material {
         name: "PETG-CF",
-        nozzle_c: (240.0, 270.0),
+        nozzle_c: (230.0, 280.0),
         bed_c: (55.0, 90.0),
         density: 1.3,
         cooling: LIGHT,
@@ -97,7 +97,7 @@ pub const MATERIALS: &[Material] = &[
     Material {
         name: "PA-CF",
         nozzle_c: (260.0, 300.0),
-        bed_c: (70.0, 110.0),
+        bed_c: (60.0, 110.0),
         density: 1.3,
         cooling: NONE,
     },

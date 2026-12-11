@@ -158,6 +158,7 @@ impl BlobStore for MemBlobs {
 pub fn profile() -> PrinterProfile {
     PrinterProfile {
         bed_mm: [256.0, 256.0, 256.0],
+        bed_origin: [0.0, 0.0],
         nozzle_mm: 0.4,
         preset_family: "elegoo-cc2".into(),
         materials: vec!["PLA".into(), "PETG".into()],
