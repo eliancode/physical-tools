@@ -75,6 +75,28 @@ fn set_callback(
     }
 }
 
+/// Each request's place among the queued requests of its printer, 1 = next.
+fn places(queue: &[PrintRequest]) -> Vec<(PrintRequestId, usize)> {
+    let mut count = std::collections::HashMap::new();
+    queue
+        .iter()
+        .map(|r| {
+            let n: &mut usize = count.entry(&r.device_id).or_default();
+            *n += 1;
+            (r.id.clone(), *n)
+        })
+        .collect()
+}
+
+/// A print left waiting in the queue needs a thread to tell when the person moves it.
+fn needs_thread() -> ToolError {
+    ToolError::InvalidInput(
+        "`notify_thread_id` is required for a print that waits in the queue, so you can be told when it moves or \
+         ends. Pass your own thread id (`echo $T3CODE_THREAD_ID` in the shell). Nothing was queued or started."
+            .into(),
+    )
+}
+
 /// Approve the request if it is still awaiting review. `true` if this call approved it.
 async fn approve_if_waiting(
     printing: &dyn PrintService,
@@ -135,15 +157,16 @@ impl Tool for QueuePrint {
          it works while another print runs. T3 Code asks the person to approve the call. The print then starts \
          when a person says the bed is clear: by telling you (call `start_print`), with the button on the queue \
          card or in the desktop notification, or by starting its file on the printer's screen. Pass \
-         `notify_thread_id` (your own thread id, `$T3CODE_THREAD_ID` in the shell) to be told when it ends."
+         `notify_thread_id` (your own thread id, `$T3CODE_THREAD_ID` in the shell): the server messages that thread \
+         when the person reorders the queue around this print and when it ends."
     }
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
-            "required": ["request_id"],
+            "required": ["request_id", "notify_thread_id"],
             "properties": {
                 "request_id": {"type": "string", "description": "The `request_id` from `file_print_request`."},
-                "notify_thread_id": {"type": "string", "description": "Optional but recommended: the id of the thread you run in (`echo $T3CODE_THREAD_ID`). When the print ends the server sends that thread a message."}
+                "notify_thread_id": {"type": "string", "description": "The id of the thread you run in (`echo $T3CODE_THREAD_ID`). The server messages it when the print moves in the queue or ends."}
             },
             "additionalProperties": false
         })
@@ -157,6 +180,9 @@ impl Tool for QueuePrint {
     async fn call(&self, _ctx: &ToolContext, input: Value) -> Result<Value, ToolError> {
         let input: QueueInput = parse_input(self.name(), input)?;
         let thread = thread_id(input.notify_thread_id.as_deref())?;
+        if thread.is_none() {
+            return Err(needs_thread());
+        }
         let id = PrintRequestId::from(input.request_id.trim());
         let req = request_or_explain(self.printing.as_ref(), &id).await?;
         approve_if_waiting(self.printing.as_ref(), &req).await?;
@@ -165,12 +191,10 @@ impl Tool for QueuePrint {
             .queue()
             .await
             .map_err(|e| print_error("Reading the queue", e))?;
-        let position = queue
-            .queue
-            .iter()
-            .filter(|r| r.device_id == req.device_id)
-            .position(|r| r.id == id)
-            .map(|i| i + 1);
+        let position = places(&queue.queue)
+            .into_iter()
+            .find(|(queued, _)| queued == &id)
+            .map(|(_, place)| place);
         Ok(json!({
             "ok": true,
             "request_id": id,
@@ -293,7 +317,8 @@ impl Tool for StartPrint {
          pass `not_before`: the server starts it then, by itself. A request still awaiting review is approved \
          first; it starts ahead of anything else queued. `level_bed` makes the printer level its bed first \
          (default false). Pass `notify_thread_id` (your own thread id, `$T3CODE_THREAD_ID` in the shell) and the \
-         server sends that thread a message when the print ends, so you do not have to poll."
+         server sends that thread a message when the print ends, so you do not have to poll. It is required with \
+         `not_before`, since that print waits in the queue."
     }
     fn input_schema(&self) -> Value {
         json!({
@@ -305,7 +330,7 @@ impl Tool for StartPrint {
                 "filament_loaded": {"type": "boolean", "description": "Must be true: the person confirmed the filament for this print is loaded."},
                 "level_bed": {"type": "boolean", "description": "Optional: level the bed before printing. Default false."},
                 "not_before": {"type": "string", "description": "Optional: do not start before this time, at most 48 h ahead, as RFC 3339 with offset, e.g. `2026-12-11T07:00:00+01:00` (`queue_status` gives `now` in the same form)."},
-                "notify_thread_id": {"type": "string", "description": "Optional but recommended: the id of the thread you run in (`echo $T3CODE_THREAD_ID`). When the print ends (done, failed or stopped by the person) the server sends that thread a message."}
+                "notify_thread_id": {"type": "string", "description": "The id of the thread you run in (`echo $T3CODE_THREAD_ID`). Required with `not_before`, recommended otherwise. The server messages it when the print moves in the queue or ends (done, failed or stopped by the person)."}
             },
             "additionalProperties": false
         })
@@ -349,6 +374,9 @@ impl Tool for StartPrint {
                 Some(at)
             }
         };
+        if at.is_some() && thread.is_none() {
+            return Err(needs_thread());
+        }
         let id = PrintRequestId::from(input.request_id.trim());
         let req = request_or_explain(self.printing.as_ref(), &id).await?;
         let approved_now = approve_if_waiting(self.printing.as_ref(), &req).await?;
@@ -386,11 +414,22 @@ impl Tool for StartPrint {
             }));
         }
 
-        let started = self
+        let started = match self
             .printing
             .start_request(&id, input.bed_clear, input.filament_loaded, input.level_bed)
             .await
-            .map_err(|e| print_error("Starting the print", still_queued(e)))?;
+        {
+            Ok(started) => started,
+            Err(e) => {
+                // It may be left waiting in the queue, where this thread should still hear about it.
+                if let Ok(r) = self.printing.get(&id).await
+                    && r.state == PrintRequestState::Approved
+                {
+                    set_callback(&self.callbacks, &id, &thread);
+                }
+                return Err(print_error("Starting the print", still_queued(e)));
+            }
+        };
 
         // The print is running; a callback that cannot be set must not turn that into an error.
         let callback = set_callback(&self.callbacks, &started.id, &thread);
@@ -617,12 +656,14 @@ impl Tool for DeclinePrintRequest {
 
 pub struct ReorderQueue {
     printing: Arc<dyn PrintService>,
+    callbacks: Option<Arc<dyn crate::PrintCallbacks>>,
 }
 
 impl ReorderQueue {
     pub(super) fn new(deps: &ToolDeps) -> Self {
         Self {
             printing: deps.printing.clone(),
+            callbacks: deps.callbacks.clone(),
         }
     }
 }
@@ -630,6 +671,8 @@ impl ReorderQueue {
 #[derive(Deserialize)]
 struct OrderInput {
     order: Vec<String>,
+    #[serde(default)]
+    notify_thread_id: Option<String>,
 }
 
 #[async_trait]
@@ -640,7 +683,8 @@ impl Tool for ReorderQueue {
     fn description(&self) -> &str {
         "Change the print order of the approved queue. Give `order`: the request ids in the order they should print, \
          first to print first, using the ids `queue_status` shows. Only do this when the person asks for a \
-         different order. Returns the queue after the change."
+         different order. Threads whose prints move are messaged; pass `notify_thread_id` (your own thread id) so \
+         you are not messaged about your own change. Returns the queue after the change."
     }
     fn input_schema(&self) -> Value {
         json!({
@@ -652,7 +696,8 @@ impl Tool for ReorderQueue {
                     "minItems": 1,
                     "items": {"type": "string"},
                     "description": "Request ids in print order, first to print first. No repeats."
-                }
+                },
+                "notify_thread_id": {"type": "string", "description": "Optional: the id of the thread you run in (`echo $T3CODE_THREAD_ID`)."}
             },
             "additionalProperties": false
         })
@@ -662,6 +707,7 @@ impl Tool for ReorderQueue {
     }
     async fn call(&self, _ctx: &ToolContext, input: Value) -> Result<Value, ToolError> {
         let input: OrderInput = parse_input(self.name(), input)?;
+        let thread = thread_id(input.notify_thread_id.as_deref())?;
         let ids: Vec<PrintRequestId> = input
             .order
             .iter()
@@ -682,6 +728,9 @@ impl Tool for ReorderQueue {
             .queue()
             .await
             .map_err(|e| print_error("Reading the queue", e))?;
+        if let (Some(t), Some(cb)) = (&thread, &self.callbacks) {
+            cb.order_seen(t, &places(&queue.queue));
+        }
         Ok(json!({
             "ok": true,
             "queue": queue.queue.iter().map(|r| json!({"request_id": r.id, "device_id": r.device_id, "title": r.title})).collect::<Vec<_>>(),
@@ -719,6 +768,7 @@ mod tests {
                 .push((request_id.to_string(), thread_id.to_string()));
             Ok(())
         }
+        fn order_seen(&self, _thread_id: &str, _places: &[(PrintRequestId, usize)]) {}
     }
 
     #[tokio::test]
@@ -854,10 +904,13 @@ mod tests {
         let id = f.put_request("dev_one", PrintRequestState::Approved);
         let mut input = start_input(&id);
         input["not_before"] = json!("2999-01-01T07:00:00+01:00");
-        let out = StartPrint::new(&f.deps())
-            .call(&with_start(&f, PermissionMode::Plan), input)
-            .await
-            .unwrap();
+        let ctx = with_start(&f, PermissionMode::Plan);
+        // A waiting print needs a thread to tell about it.
+        let refused = StartPrint::new(&f.deps()).call(&ctx, input.clone()).await;
+        assert!(matches!(refused, Err(ToolError::InvalidInput(_))));
+        assert!(f.printing.called().is_empty());
+        input["notify_thread_id"] = json!("thread-1");
+        let out = StartPrint::new(&f.deps()).call(&ctx, input).await.unwrap();
         assert!(out["scheduled_for"].as_str().unwrap().starts_with("299"));
         assert_eq!(out["state"], "approved");
         assert_eq!(

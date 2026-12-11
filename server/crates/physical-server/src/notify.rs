@@ -1,8 +1,12 @@
-//! Calling the agent back when a print ends.
+//! Calling the agent back when its print moves in the queue or ends.
 //!
-//! `start_print` registers the thread the agent runs in. When the request ends, this sends that thread one message
-//! through T3 Code's own CLI (`t3 thread send <thread> <message>`): an idle thread starts a turn with it, a busy
+//! `queue_print` and `start_print` register the thread the agent runs in. When the request ends, this sends that
+//! thread one message through T3 Code's own CLI (`t3 thread send <thread> <message>`): an idle thread starts a turn with it, a busy
 //! thread gets it as its next turn. Nothing is interrupted.
+//!
+//! When the queue is reordered, each thread whose print changed place is told its new place. The message waits until
+//! the order has been left alone for [`QUIET`], so moving things around sends one message, and none if everything is
+//! back where it was.
 //!
 //! The watches live in a small JSON file next to the event log, so a restart of the server (or of T3 Code, which has
 //! to be running to take the message) loses nothing: a print that ended in the meantime is found on the next
@@ -29,6 +33,8 @@ const TICK: Duration = Duration::from_secs(30);
 const MAX_ATTEMPTS: u32 = 2880;
 /// How long one `t3 thread send` may take. The CLI starts the desktop app's bundled runtime each time.
 const SEND_TIMEOUT: Duration = Duration::from_secs(90);
+/// How long the queue must be left alone before moved prints are reported.
+const QUIET: Duration = Duration::from_secs(30);
 
 /// How a message reaches a thread. A trait so the tests do not need T3 Code.
 #[async_trait]
@@ -75,6 +81,9 @@ struct Watch {
     message: Option<String>,
     #[serde(default)]
     attempts: u32,
+    /// Set while a reorder is unreported: the place on its printer (1 = next) the thread last knew.
+    #[serde(default)]
+    known_place: Option<usize>,
 }
 
 pub struct Notifier {
@@ -130,10 +139,16 @@ impl Notifier {
             me.pass(None).await;
             let mut tick = tokio::time::interval(TICK);
             tick.tick().await;
+            // Set while a reorder is settling; every further one pushes it back.
+            let mut quiet: Option<tokio::time::Instant> = None;
             loop {
                 tokio::select! {
                     msg = rx.recv() => match msg {
                         Ok(row) => {
+                            if let Event::PrintQueueReordered { previous, .. } = &row.event {
+                                me.moved(previous).await;
+                                quiet = Some(tokio::time::Instant::now() + QUIET);
+                            }
                             if let Event::PrintRequestMoved {
                                 request_id,
                                 to,
@@ -150,7 +165,19 @@ impl Notifier {
                         Err(RecvError::Lagged(_)) => me.pass(None).await,
                         Err(RecvError::Closed) => return,
                     },
-                    _ = tick.tick() => me.pass(None).await,
+                    _ = tick.tick() => {
+                        me.pass(None).await;
+                        // Retries a message about a move that could not be delivered.
+                        if quiet.is_none() {
+                            me.tell_moves().await;
+                        }
+                    }
+                    _ = tokio::time::sleep_until(quiet.unwrap_or_else(tokio::time::Instant::now)),
+                        if quiet.is_some() =>
+                    {
+                        quiet = None;
+                        me.tell_moves().await;
+                    }
                 }
             }
         });
@@ -210,6 +237,80 @@ impl Notifier {
             }
         }
         self.deliver().await;
+    }
+
+    /// The queue was reordered: remember where each watched print was, unless an earlier move is still unreported.
+    async fn moved(&self, previous: &[PrintRequestId]) {
+        let mut on_device = BTreeMap::new();
+        for id in previous {
+            let Ok(req) = self.printing.get(id).await else {
+                continue;
+            };
+            let place: &mut usize = on_device.entry(req.device_id).or_default();
+            *place += 1;
+            if let Some(watch) = self.lock().get_mut(id.as_str()) {
+                watch.known_place.get_or_insert(*place);
+            }
+        }
+        self.save(&self.lock());
+    }
+
+    /// Tell each thread about its prints that are no longer where it last knew them. A send that fails stays pending.
+    async fn tell_moves(&self) {
+        let pending: Vec<(String, Watch)> = self
+            .lock()
+            .iter()
+            .filter(|(_, w)| w.known_place.is_some() && w.message.is_none())
+            .map(|(id, w)| (id.clone(), w.clone()))
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
+        let queue = match self.printing.queue().await {
+            Ok(view) => view.queue,
+            Err(e) => return warn!("reading the queue failed: {e}"),
+        };
+        let mut threads: BTreeMap<String, Vec<(String, Option<Move>)>> = BTreeMap::new();
+        for (id, watch) in pending {
+            let moved = queue.iter().find(|r| r.id.as_str() == id).and_then(|req| {
+                let now = queue
+                    .iter()
+                    .filter(|r| r.device_id == req.device_id)
+                    .position(|r| r.id == req.id)?
+                    + 1;
+                let was = watch.known_place?;
+                (was != now).then(|| Move {
+                    req: req.clone(),
+                    was,
+                    now,
+                })
+            });
+            threads
+                .entry(watch.thread_id)
+                .or_default()
+                .push((id, moved));
+        }
+        for (thread, prints) in threads {
+            let moves: Vec<&Move> = prints.iter().filter_map(|(_, m)| m.as_ref()).collect();
+            if !moves.is_empty() {
+                if let Err(e) = self
+                    .sender
+                    .send(&thread, &moved_message(&moves, &queue))
+                    .await
+                {
+                    warn!(thread = %thread, "telling the agent about the new order failed, will retry: {e}");
+                    continue;
+                }
+                info!(thread = %thread, "told the agent the queue was reordered");
+            }
+            let mut w = self.lock();
+            for (id, _) in &prints {
+                if let Some(watch) = w.get_mut(id) {
+                    watch.known_place = None;
+                }
+            }
+            self.save(&w);
+        }
     }
 
     async fn deliver(&self) {
@@ -272,6 +373,62 @@ impl PrintCallbacks for Notifier {
         self.save(&w);
         Ok(())
     }
+
+    fn order_seen(&self, thread_id: &str, places: &[(PrintRequestId, usize)]) {
+        let mut w = self.lock();
+        for (id, place) in places {
+            if let Some(watch) = w.get_mut(id.as_str())
+                && watch.thread_id == thread_id
+            {
+                watch.known_place = Some(*place);
+            }
+        }
+        self.save(&w);
+    }
+}
+
+struct Move {
+    req: PrintRequest,
+    was: usize,
+    now: usize,
+}
+
+fn nth(n: usize) -> String {
+    let suffix = match (n % 10, n % 100) {
+        (1, r) if r != 11 => "st",
+        (2, r) if r != 12 => "nd",
+        (3, r) if r != 13 => "rd",
+        _ => "th",
+    };
+    format!("{n}{suffix}")
+}
+
+/// What the agent reads after a reorder: its prints' new places and the queue of each printer they are on.
+fn moved_message(moves: &[&Move], queue: &[PrintRequest]) -> String {
+    let mut text =
+        "[Automatic message from the physical server, not from the person] The print queue was reordered."
+            .to_string();
+    for m in moves {
+        text += &format!(
+            " \"{}\" (request {}) is now {} in line on printer {}, was {}.",
+            m.req.title,
+            m.req.id,
+            nth(m.now),
+            m.req.device_id,
+            nth(m.was)
+        );
+    }
+    let devices: std::collections::BTreeSet<_> = moves.iter().map(|m| &m.req.device_id).collect();
+    for device in devices {
+        let line: Vec<String> = queue
+            .iter()
+            .filter(|r| &r.device_id == device)
+            .enumerate()
+            .map(|(i, r)| format!("{}. \"{}\"", i + 1, r.title))
+            .collect();
+        text += &format!(" Queue on {device} now: {}.", line.join(", "));
+    }
+    text + " Do not change the order back. Update your plan and the part's log where they depend on it."
 }
 
 /// What the agent reads. It says plainly that it is automatic and what the server can and cannot know.
@@ -441,6 +598,60 @@ mod tests {
         again.pass(None).await;
         assert_eq!(rec.sent.lock().unwrap().len(), 1);
         assert!(again.snapshot().is_empty());
+    }
+
+    /// Two queued prints of two threads, then swapped.
+    async fn swapped(n: &Notifier, printing: &FakePrinting) -> (PrintRequestId, PrintRequestId) {
+        let a = running(printing);
+        let b = running(printing);
+        printing.approve(&a).await.unwrap();
+        printing.approve(&b).await.unwrap();
+        n.register(&a, "thread-a").unwrap();
+        n.register(&b, "thread-b").unwrap();
+        printing.reorder(vec![b.clone(), a.clone()]).await.unwrap();
+        n.moved(&[a.clone(), b.clone()]).await;
+        (a, b)
+    }
+
+    #[tokio::test]
+    async fn a_reorder_tells_every_thread_whose_print_moved_once() {
+        let (n, rec, printing, _d) = setup();
+        swapped(&n, &printing).await;
+        *rec.fail.lock().unwrap() = true;
+        n.tell_moves().await;
+        *rec.fail.lock().unwrap() = false;
+        n.tell_moves().await;
+        n.tell_moves().await;
+        let sent = rec.sent.lock().unwrap().clone();
+        assert_eq!(sent.len(), 2, "{sent:?}");
+        assert_eq!(sent[0].0, "thread-a");
+        assert!(
+            sent[0].1.contains("now 2nd in line") && sent[0].1.contains("was 1st"),
+            "{sent:?}"
+        );
+        assert_eq!(n.snapshot().len(), 2, "still watched until they end");
+    }
+
+    #[tokio::test]
+    async fn moving_it_back_before_the_message_sends_nothing() {
+        let (n, rec, printing, _d) = setup();
+        let (a, b) = swapped(&n, &printing).await;
+        printing.reorder(vec![a.clone(), b.clone()]).await.unwrap();
+        n.moved(&[b, a]).await;
+        n.tell_moves().await;
+        assert!(rec.sent.lock().unwrap().is_empty());
+        assert!(n.snapshot().values().all(|w| w.known_place.is_none()));
+    }
+
+    #[tokio::test]
+    async fn the_thread_that_reordered_is_not_told() {
+        let (n, rec, printing, _d) = setup();
+        let (a, b) = swapped(&n, &printing).await;
+        n.order_seen("thread-a", &[(b, 1), (a, 2)]);
+        n.tell_moves().await;
+        let sent = rec.sent.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0].0, "thread-b");
     }
 
     #[test]

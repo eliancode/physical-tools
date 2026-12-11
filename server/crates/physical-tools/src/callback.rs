@@ -1,16 +1,20 @@
-//! Calling the agent back when a print ends.
+//! Calling the agent back when its print moves in the queue or ends.
 //!
-//! `start_print` takes the id of the thread the agent runs in. The server remembers it with the request and, when
-//! the print ends, sends that thread a message (see `physical-server`'s `notify` module). The tool layer only
-//! needs this one door; what stores the thread and how the message travels is the server's business.
+//! `queue_print` and `start_print` take the id of the thread the agent runs in. The server remembers it with the
+//! request and sends that thread a message when the queue is reordered around it and when the print ends (see
+//! `physical-server`'s `notify` module). The tool layer only needs this one door; what stores the thread and how
+//! the message travels is the server's business.
 
 use physical_types::PrintRequestId;
 
-/// What `start_print` calls to ask for a callback.
+/// What the print tools call to ask for a callback.
 pub trait PrintCallbacks: Send + Sync {
-    /// Remember that `thread_id` wants a message when `request_id` ends. An `Err` is shown to the agent as "no
-    /// callback was set"; the print is already running by then and is not affected.
+    /// Remember that `thread_id` wants to hear about `request_id`. An `Err` is shown to the agent as "no callback
+    /// was set"; the print itself is not affected.
     fn register(&self, request_id: &PrintRequestId, thread_id: &str) -> Result<(), String>;
+    /// `thread_id` has just seen these places (1 = next on its printer), because it reordered the queue itself.
+    /// It needs no message about them.
+    fn order_seen(&self, thread_id: &str, places: &[(PrintRequestId, usize)]);
 }
 
 /// A thread id is what T3 Code gives (`$T3CODE_THREAD_ID`, a UUID). Checked here so a wrong value is refused

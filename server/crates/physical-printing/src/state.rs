@@ -63,7 +63,7 @@ impl State {
                     }
                 }
             }
-            Event::PrintQueueReordered { order } => {
+            Event::PrintQueueReordered { order, .. } => {
                 let mut next: Vec<PrintRequestId> = order
                     .iter()
                     .filter(|i| self.order.contains(i))

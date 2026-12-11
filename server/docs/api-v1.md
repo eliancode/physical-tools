@@ -45,7 +45,7 @@ In this API a print starts only through `POST /v1/devices/{id}/start-next`, and 
 (off by default). Agents file requests; a person approves them into the queue.
 
 Outside this API the server also starts prints from the agent tools, from a scheduled start and from the queue card's
-routes (`GET /viewer/queue?token=`, `POST /viewer/queue/start` and `/viewer/queue/unschedule`, only for the viewer
+routes (`GET /viewer/queue?token=`, `POST /viewer/queue/start`, `/viewer/queue/reorder` and `/viewer/queue/unschedule`, only for the viewer
 app); see [safety.md](../../docs/safety.md).
 
 | Method | Path | Body | Returns |

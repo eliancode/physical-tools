@@ -1,4 +1,5 @@
-//! The queue card's door: the viewer app shows the queue live and has a "bed is clear" button.
+//! The queue card's door: the viewer app shows the queue live, lets the person reorder it and has a "bed is clear"
+//! button.
 //!
 //! The app cannot go through the harness for this (T3 Code refuses tool calls once the thread has stopped, which is
 //! the normal case when a print ends), so it talks to the server. A click is the person's own statement that the
@@ -39,6 +40,7 @@ pub fn card_router(
     Router::new()
         .route("/viewer/queue", get(read))
         .route("/viewer/queue/start", post(start).options(preflight))
+        .route("/viewer/queue/reorder", post(reorder).options(preflight))
         .route(
             "/viewer/queue/unschedule",
             post(unschedule).options(preflight),
@@ -183,6 +185,33 @@ async fn start(State(card): State<Card>, headers: HeaderMap, body: Bytes) -> Res
 }
 
 #[derive(Deserialize)]
+struct Reorder {
+    order: Vec<String>,
+}
+
+/// The person moved a print in the queue. Answers with the queue.
+async fn reorder(State(card): State<Card>, headers: HeaderMap, body: Bytes) -> Response {
+    let input: Reorder = match card.body(&headers, &body) {
+        Ok(v) => v,
+        Err(refused) => return refused,
+    };
+    let order = input
+        .order
+        .iter()
+        .map(|id| PrintRequestId::from(id.as_str()))
+        .collect();
+    match card.printing.reorder(order).await {
+        Ok(()) => card.queue().await,
+        // The only refusal: the card's list is no longer the queue.
+        Err(PrintError::Refused(_)) => refuse(
+            StatusCode::CONFLICT,
+            "The queue changed in the meantime. Try again.",
+        ),
+        Err(e) => print_refusal(e),
+    }
+}
+
+#[derive(Deserialize)]
 struct Unschedule {
     device_id: String,
 }
@@ -258,6 +287,26 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::OK);
         assert_eq!(f.printing.state_of(&id), Some(PrintRequestState::Approved));
         assert_eq!(f.printing.scheduled.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn moving_a_print_reorders_the_queue_only_with_the_token() {
+        let f = Fixture::new();
+        let a = f.put_request("dev_one", PrintRequestState::Approved);
+        let b = f.put_request("dev_one", PrintRequestState::Approved);
+        let order = [b.to_string(), a.to_string()];
+        for (token, status) in [("no", StatusCode::FORBIDDEN), ("secret", StatusCode::OK)] {
+            let resp = router(&f)
+                .oneshot(post(
+                    "/viewer/queue/reorder",
+                    "application/json",
+                    json!({"token": token, "order": order}),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), status);
+        }
+        assert_eq!(f.printing.called(), vec!["reorder".to_string()]);
     }
 
     #[tokio::test]

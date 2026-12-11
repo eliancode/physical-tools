@@ -1002,7 +1002,7 @@ impl PrintService for PrintManager {
 
     async fn reorder(&self, order: Vec<PrintRequestId>) -> Result<()> {
         let _g = self.cmd.lock().await;
-        {
+        let previous = {
             let st = self.lock_state();
             let mut want: Vec<&PrintRequestId> = st.order.iter().collect();
             let mut got: Vec<&PrintRequestId> = order.iter().collect();
@@ -1013,9 +1013,16 @@ impl PrintService for PrintManager {
                     "the new order must list every approved request exactly once, and nothing else",
                 );
             }
+            st.order.clone()
+        };
+        if previous == order {
+            return Ok(());
         }
-        self.commit(StreamId::Server, vec![Event::PrintQueueReordered { order }])
-            .await
+        self.commit(
+            StreamId::Server,
+            vec![Event::PrintQueueReordered { order, previous }],
+        )
+        .await
     }
 
     async fn start_next(

@@ -74,6 +74,11 @@ button:hover{background:var(--color-background-secondary)}
 .job{display:flex;gap:8px 12px;align-items:center;flex-wrap:wrap;border:1px solid var(--color-border-primary);border-radius:var(--border-radius-md);padding:8px 10px;min-width:0}
 .job .what{flex:1;min-width:180px;display:flex;flex-direction:column;gap:2px;word-break:break-word}
 .job .title{font-weight:600}
+.job.movable{cursor:grab}
+.job.dragged{opacity:.4}
+.job.over{border-color:var(--color-text-primary)}
+.job .move{display:flex;flex-direction:column;gap:2px}
+.job .move button{font-size:10px;line-height:1;padding:3px 6px}
 .queue input[type=time]{font:inherit;color:inherit;background:var(--color-background-primary);border:1px solid var(--color-border-primary);border-radius:6px;padding:2px 6px}
 button:disabled{opacity:.45;cursor:default}
 body.full{height:100vh}
@@ -622,7 +627,7 @@ body.full .view{flex:1;height:auto;min-height:200px}
   // used after a print ends, when the thread that made it has usually stopped.
   var QUEUE_URL = '__VIEWER_QUEUE_URL__';
   var QUEUE_TOKEN = '__VIEWER_QUEUE_TOKEN__';
-  var queue = { data: null, live: false, shown: '', notBefore: '', sending: false, timer: null };
+  var queue = { data: null, live: false, shown: '', notBefore: '', sending: false, dragged: null, timer: null };
 
   function readJson(r) {
     return r.json().then(function (body) {
@@ -638,7 +643,7 @@ body.full .view{flex:1;height:auto;min-height:200px}
   }
 
   function refreshQueue() {
-    if (!QUEUE_TOKEN || queue.sending || document.hidden) return;
+    if (!QUEUE_TOKEN || queue.sending || queue.dragged || document.hidden) return;
     fetch(QUEUE_URL + '?' + new URLSearchParams({ token: QUEUE_TOKEN })).then(readJson).then(takeQueue, function () {
       queue.live = false;
       renderQueue();
@@ -700,6 +705,59 @@ body.full .view{flex:1;height:auto;min-height:200px}
     return b;
   }
 
+  // Put the job `id` where the job `target` is now. The server takes the whole order.
+  function moveJob(id, target) {
+    var order = queue.data.queue.map(function (j) { return j.request_id; });
+    var from = order.indexOf(id), to = order.indexOf(target);
+    if (from < 0 || to < 0 || from === to) return;
+    order.splice(from, 1);
+    order.splice(to, 0, id);
+    sendQueue('/reorder', { order: order });
+  }
+
+  // Arrows and dragging, among the jobs of the same printer.
+  function addMoves(row, job, peers) {
+    var i = peers.indexOf(job), off = !queue.live || queue.sending;
+    var move = el('div', 'move');
+    [['\u25B2', 'Move up', peers[i - 1]], ['\u25BC', 'Move down', peers[i + 1]]].forEach(function (d) {
+      var b = button(d[0], off || !d[2], function () { moveJob(job.request_id, d[2].request_id); });
+      b.title = d[1];
+      b.setAttribute('aria-label', d[1] + ': ' + job.title);
+      move.appendChild(b);
+    });
+    row.insertBefore(move, row.firstChild);
+    if (off) return;
+    function accepts() {
+      return queue.dragged && queue.dragged !== job.request_id &&
+        peers.some(function (j) { return j.request_id === queue.dragged; });
+    }
+    row.draggable = true;
+    row.classList.add('movable');
+    row.addEventListener('dragstart', function (e) {
+      queue.dragged = job.request_id;
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', job.request_id);
+      row.classList.add('dragged');
+    });
+    row.addEventListener('dragend', function () {
+      queue.dragged = null;
+      row.classList.remove('dragged');
+    });
+    row.addEventListener('dragover', function (e) {
+      if (!accepts()) return;
+      e.preventDefault();
+      row.classList.add('over');
+    });
+    row.addEventListener('dragleave', function () { row.classList.remove('over'); });
+    row.addEventListener('drop', function (e) {
+      if (!accepts()) return;
+      e.preventDefault();
+      var id = queue.dragged;
+      queue.dragged = null;
+      moveJob(id, job.request_id);
+    });
+  }
+
   function renderQueue() {
     var data = queue.data;
     // A poll that changes nothing must not rebuild the card under the person's cursor.
@@ -728,6 +786,8 @@ body.full .view{flex:1;height:auto;min-height:200px}
       if (job.on_printer) detail.push('on the printer as ' + job.printer_file);
       if (job.scheduled_for) detail.push('starts ' + when(new Date(job.scheduled_for)));
       var row = jobRow(job, detail.join(' · '));
+      var peers = data.queue.filter(function (j) { return j.device_id === job.device_id; });
+      if (peers.length > 1) addMoves(row, job, peers);
       var inUse = !!activeDevs[job.device_id] || state === 'preparing' || state === 'printing' || state === 'paused';
       var ready = state === 'idle' || state === 'finished';
       var off = !queue.live || queue.sending || inUse || (!at && !ready);

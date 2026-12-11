@@ -694,7 +694,7 @@ pub fn sample_input(f: &Fixture, tool: &str) -> serde_json::Value {
             json!({"request_id": first_request(), "bed_clear": true, "filament_loaded": true})
         }
         "cancel_print" | "withdraw_print_request" => json!({"request_id": first_request()}),
-        "queue_print" => json!({"request_id": first_request()}),
+        "queue_print" => json!({"request_id": first_request(), "notify_thread_id": "thread-1"}),
         "unschedule_print" => json!({"device_id": "dev_one"}),
         "decline_print_request" => json!({"request_id": first_request(), "reason": "not now"}),
         "reorder_queue" => json!({"order": [first_request()]}),

@@ -51,9 +51,12 @@ pub enum Event {
         by: Actor,
     },
 
-    /// The person changed the order of approved requests. `order` lists the request ids, first to print first.
+    /// The order of approved requests changed. `order` lists the request ids, first to print first.
     PrintQueueReordered {
         order: Vec<PrintRequestId>,
+        /// The order before, so a listener can tell what moved. Empty in rows written before it was recorded.
+        #[serde(default)]
+        previous: Vec<PrintRequestId>,
     },
 
     /// A person confirmed the bed is clear for a start later on. Replaces an earlier one for the same printer.

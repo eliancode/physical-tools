@@ -81,6 +81,9 @@ The state machine of a print request. The planning tools take a request as far a
 and starts exactly that request, now or at `not_before`. Both are calls a person approves in their harness; see
 [safety.md](safety.md). The server refuses to start a request whose G-code changed since it was reviewed.
 
+The person reorders the queue on the queue card, or asks an agent to (`reorder_queue`). Threads whose prints moved are
+told: see [agents.md](agents.md#calling-the-agent-back-when-a-print-ends).
+
 Nothing in the queue starts on "the printer finished": the bed still holds the part. It starts when a person says the
 bed is clear, and the server owns the ways to say it, so none of them needs an agent to be running:
 
