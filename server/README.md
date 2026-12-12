@@ -41,7 +41,11 @@ dir (default `~/.local/share/physical-tools/`), one JSON object per line. Why:
 
 Other parts: `briefing.md` (what an agent reads before physical work, via the `physical_briefing` tool),
 `instructions.md` (the short MCP `instructions` every session with the server carries), `apps/viewer.html` (the
-3D model and G-code viewer, an MCP App at `ui://physical/viewer`), `workers/cad/` (the build123d CAD worker).
+workbench for models, layers, printer status, filament and the queue, an MCP App at `ui://physical/viewer`),
+`workers/cad/` (the build123d CAD worker).
+
+Run `uv run --with playwright python apps/test_viewer.py` with Chromium on `PATH` to check the embedded app. The
+tests use a sandboxed mock host and intercept queue requests. The 3D test needs access to three.js on jsDelivr.
 
 ## Status
 

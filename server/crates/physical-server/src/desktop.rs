@@ -1,7 +1,7 @@
 //! Desktop notifications for the print queue.
 //!
 //! When a print ends and something else is queued for that printer, the person gets a notification with one button:
-//! "Bed is clear, print it". Pressing it is their statement that the bed is clear and the filament is loaded, and
+//! "Bed clear, print now". Pressing it is their statement that the bed is clear and the filament is loaded, and
 //! starts exactly the print the notification names. It is void if the printer has been used since. A scheduled
 //! start that is dropped is reported the same way, without a button.
 //!
@@ -21,7 +21,7 @@ use tracing::{info, warn};
 
 /// The id of the button. Not `default`, which a click on the notification's body would send.
 const ACTION: &str = "start";
-const BUTTON: &str = "Bed is clear, print it";
+const BUTTON: &str = "Bed clear, print now";
 
 /// Where notifications go. A trait so the tests need no desktop.
 #[async_trait]
@@ -39,7 +39,7 @@ pub struct NotifySend {
 impl Desktop for NotifySend {
     async fn show(&self, summary: &str, body: &str, button: Option<&str>) -> Result<bool, String> {
         let mut cmd = tokio::process::Command::new(&self.path);
-        cmd.arg("--app-name=physical");
+        cmd.args(["--app-name=Physical tools", "--icon=printer"]);
         if let Some(label) = button {
             // Critical stays on screen until the person has seen it.
             cmd.args(["--urgency=critical", "--wait"])
@@ -134,8 +134,8 @@ impl BedPrompts {
             Err(_) => id.to_string(),
         };
         self.tell(
-            "Scheduled print not started",
-            &format!("{title} stays in the queue: {why}."),
+            "Scheduled start missed",
+            &format!("{title} is still queued.\n{why}"),
         )
         .await;
     }
@@ -161,7 +161,7 @@ impl BedPrompts {
             _ => "Stopped",
         };
         let body = format!(
-            "Next: {} ({} min, {}). Clear the bed and check the filament first.",
+            "Next on {device}: {} ({} min)\nClear the bed and check that {} is loaded.",
             next.title,
             next.summary.time_s.div_ceil(60),
             next.summary.material
@@ -293,7 +293,9 @@ mod tests {
         let shown = desktop.shown.lock().unwrap().clone();
         assert_eq!(shown[0].0, "Finished: Egg");
         assert!(
-            shown[0].1.contains("Pencil &lt;1&gt;") && shown[0].2,
+            shown[0].1.contains("Next on cc2: Pencil &lt;1&gt;")
+                && shown[0].1.contains("Clear the bed")
+                && shown[0].2,
             "{shown:?}"
         );
         assert_eq!(

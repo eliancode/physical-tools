@@ -18,7 +18,7 @@ for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY=1 ;;
     --enable) ENABLE=1 ;;
-    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,12{s/^# \{0,1\}//;p;}' "$0"; exit 0 ;;
     *) echo "install.sh: unknown argument: $arg (try --help)" >&2; exit 2 ;;
   esac
 done
@@ -40,7 +40,7 @@ TODAY="$(date +%F)"
 TMP_CLEAN=""
 trap 'if [ -n "$TMP_CLEAN" ]; then rm -f "$TMP_CLEAN"; fi' EXIT
 
-step() { printf '\n==> %s\n' "$*"; }
+step() { printf '\n[%s/8]  %s\n' "$1" "$2"; }
 say() { printf '    %s\n' "$*"; }
 die() { echo "install.sh: $*" >&2; exit 1; }
 
@@ -101,7 +101,8 @@ for tool in jq uv cargo curl systemctl git python3 flock; do
   fi
 done
 
-[ "$DRY" -eq 1 ] && echo "DRY RUN: nothing will be changed. Read-only checks still run."
+echo "Physical tools / Installation"
+[ "$DRY" -eq 1 ] && echo "Dry run: nothing will be changed. Read-only checks still run."
 if [ "$DRY" -eq 0 ]; then
   mkdir -p "$DATA_DIR"
   exec 9>"$DATA_DIR/update.lock"
@@ -109,7 +110,7 @@ if [ "$DRY" -eq 0 ]; then
 fi
 
 # ---- a. binary -------------------------------------------------------------------------------------------------------
-step "a. Build the server (release) and install it to $BIN_DIR/physical-server"
+step 1 "Build and install the server"
 say "source: $HERE (workspace root)"
 if [ "$DRY" -eq 1 ]; then
   say "[dry-run] would run: cargo build --release -p physical-server (in $HERE)"
@@ -124,7 +125,8 @@ fi
 
 # ---- b. CAD worker ---------------------------------------------------------------------------------------------------
 CAD_DIR="$DATA_DIR/workers/cad"
-step "b. Copy the CAD worker to $CAD_DIR and set up its Python environment"
+step 2 "Set up the CAD worker"
+say "destination: $CAD_DIR"
 say "a copy, so the server keeps working when this checkout moves or a worktree is removed"
 say "creates $CAD_DIR/.venv (Python 3.12) with uv; safe to re-run"
 run mkdir -p "$CAD_DIR"
@@ -170,7 +172,8 @@ TOML
   fi
 }
 
-step "c. Write $CONFIG (only if it does not exist yet)"
+step 3 "Configure the server"
+say "$CONFIG"
 if [ -e "$CONFIG" ]; then
   say "exists: leaving it unchanged"
 elif [ "$DRY" -eq 1 ]; then
@@ -189,7 +192,8 @@ if [ "$HAS_DEVICE" -eq 0 ]; then
   say "      the config has no [[devices]] entry for the CC2 unless you add one by hand"
 fi
 
-step "c2. Copy the printer's access code to $ACCESS_CODE_FILE (mode 600)"
+step 4 "Store the printer access code privately"
+say "$ACCESS_CODE_FILE (mode 600)"
 if [ "$HAS_CODE" -ne 1 ]; then
   say "no PHYSICAL_PRINTER_ACCESS_CODE in $PRINTER_ENV: skipped"
 elif [ "$DRY" -eq 1 ]; then
@@ -208,7 +212,7 @@ else
 fi
 
 # ---- d. systemd user unit --------------------------------------------------------------------------------------------
-step "d. Install the systemd user unit to $UNIT_DIR/$UNIT, then daemon-reload"
+step 5 "Install the systemd user service"
 run install -Dm755 "$HERE/deploy/physical-update" "$BIN_DIR/physical-update"
 for file in physical-update.service physical-update.timer; do
   run install -Dm644 "$HERE/deploy/$file" "$UNIT_DIR/$file"
@@ -256,7 +260,8 @@ merge_ask_hook() {
   '
 }
 
-step "e. Add the Claude Code ask hook to $CLAUDE_SETTINGS"
+step 6 "Set up approval prompts in Claude Code"
+say "$CLAUDE_SETTINGS"
 say "hook: $HOOK_DST on $HOOK_MATCHER (PreToolUse, answers ask); removes the old mcp__physical__ ask rules"
 if [ -f "$CLAUDE_SETTINGS" ] && ! jq -e . "$CLAUDE_SETTINGS" >/dev/null 2>&1; then
   die "$CLAUDE_SETTINGS is not valid JSON; fix it by hand. Nothing was changed."
@@ -298,12 +303,13 @@ else
 fi
 
 # ---- f. how to connect --------------------------------------------------------------------------------------------------
-step "f. Connect Claude Code and T3 Code (printed, not run)"
+step 7 "Connect Claude Code and T3 Code"
+say "Run this command yourself to register the server:"
 say "claude mcp add --transport http --scope user physical http://127.0.0.1:7878/mcp"
 say "T3 Code runs Claude Code, so the same registration serves it. Details: docs/install.md"
 
 # ---- g. health --------------------------------------------------------------------------------------------------------
-step "g. Health check"
+step 8 "Check the service"
 if systemctl --user is-active --quiet "$UNIT" 2>/dev/null; then
   if [ "$DRY" -eq 1 ]; then
     say "[dry-run] would run: curl -fsS http://127.0.0.1:7878/health"
@@ -323,7 +329,7 @@ fi
 
 if [ "$DRY" -eq 1 ]; then
   echo
-  echo "DRY RUN finished. Nothing was changed."
+  echo "Dry run complete. No changes made."
 elif git -C "$HERE" diff --quiet HEAD -- . && revision="$(git -C "$HERE" rev-parse HEAD)"; then
   echo "$revision" > "$DATA_DIR/installed-revision"
 fi

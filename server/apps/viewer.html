@@ -8,112 +8,268 @@
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
 </script>
 <style>
+/* Geist Latin, @fontsource-variable/geist 5.3.1
+__GEIST_LICENSE__ */
+@font-face{
+  font-family:Geist;
+  src:url("data:font/woff2;base64,__GEIST_WOFF2__") format("woff2");
+  font-weight:100 900;
+  font-display:swap;
+}
 :root{
-  --color-background-primary:#ffffff;
-  --color-background-secondary:#f3f3f1;
-  --color-text-primary:#1b1c1e;
-  --color-text-secondary:#66686d;
-  --color-border-primary:#dcdcd8;
-  --color-text-success:#23784a;
-  --color-text-danger:#b42318;
-  --font-sans:system-ui,-apple-system,"Segoe UI",sans-serif;
-  --font-mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
-  --border-radius-md:8px;
+  color-scheme:light dark;
+  --paper:var(--color-background-primary,light-dark(#fcfcfc,#000));
+  --panel:var(--color-background-secondary,light-dark(#fff,#111));
+  --subtle:var(--color-background-tertiary,light-dark(#fafafa,#0a0a0a));
+  --ink:var(--color-text-primary,light-dark(#27272a,#f5f5f5));
+  --muted:var(--color-text-secondary,light-dark(#65656e,#a3a3a3));
+  --muted-on-tint:color-mix(in srgb,var(--muted) 86%,var(--ink));
+  --line:var(--color-border-primary,light-dark(#e4e4e7,#232323));
+  --input:var(--color-border-secondary,light-dark(#d4d4d8,#333));
+  --accent:var(--color-text-info,light-dark(#1b4ed8,#60a5fa));
+  --accent-fill:var(--color-background-info,#3b82f6);
+  --ring:var(--color-ring-primary,var(--accent-fill));
+  --tint:color-mix(in srgb,var(--accent-fill) 9%,var(--paper));
+  --hover:color-mix(in srgb,var(--ink) 6%,transparent);
+  --selected:color-mix(in srgb,var(--ink) 11%,transparent);
+  --good:var(--color-text-success,light-dark(#047857,#34d399));
+  --bad:var(--color-text-danger,light-dark(#b91c1c,#f87171));
+  --radius:var(--border-radius-md,8px);
+  --small:calc(var(--radius) * .65);
+  --pad:clamp(10px,2.5vw,16px);
 }
-@media (prefers-color-scheme: dark){
-  :root:not([data-theme="light"]){
-    --color-background-primary:#17181b;
-    --color-background-secondary:#202227;
-    --color-text-primary:#e8e8e6;
-    --color-text-secondary:#9a9ca3;
-    --color-border-primary:#34363d;
-    --color-text-success:#6fcf97;
-    --color-text-danger:#ff8a80;
-  }
-}
-:root[data-theme="dark"]{
-  --color-background-primary:#17181b;
-  --color-background-secondary:#202227;
-  --color-text-primary:#e8e8e6;
-  --color-text-secondary:#9a9ca3;
-  --color-border-primary:#34363d;
-  --color-text-success:#6fcf97;
-  --color-text-danger:#ff8a80;
-}
+:root[data-theme="light"]{color-scheme:light}
+:root[data-theme="dark"]{color-scheme:dark}
 *{box-sizing:border-box}
 [hidden]{display:none !important}
-html,body{margin:0;padding:0;background:var(--color-background-primary);color:var(--color-text-primary);font:13px/1.4 var(--font-sans);overflow-x:hidden}
-.mono{font-family:var(--font-mono)}
-.wrap{padding:12px 16px;display:flex;flex-direction:column;gap:10px;min-width:0}
-.summary{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 16px;font-size:12px}
-.summary .k{color:var(--color-text-secondary)}
-.summary .v{text-align:left;word-break:break-word}
-.checks{display:flex;flex-direction:column;gap:4px;font-size:12px}
-.check{display:flex;gap:8px;align-items:baseline;min-width:0}
-.dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--color-text-danger);transform:translateY(1px)}
-.dot.ok{background:var(--color-text-success)}
-.state{width:36px;color:var(--color-text-secondary);font-family:var(--font-mono)}
-.detail{color:var(--color-text-secondary);word-break:break-word;min-width:0}
-.view-wrap{position:relative;display:flex;flex-direction:column;min-width:0}
-.view{position:relative;height:420px;min-width:0;border:1px solid var(--color-border-primary);border-radius:var(--border-radius-md);background:var(--color-background-secondary);overflow:hidden}
-.view canvas{display:block;width:100%;height:100%}
-.btn-full{position:absolute;top:8px;right:8px;z-index:2}
-button{font:inherit;color:inherit;background:var(--color-background-primary);border:1px solid var(--color-border-primary);border-radius:6px;padding:3px 10px;cursor:pointer}
-button:hover{background:var(--color-background-secondary)}
-.controls{display:flex;flex-direction:column;gap:6px}
-.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px}
-.row input[type=range]{flex:1;min-width:120px}
-.layer-label{font-family:var(--font-mono);min-width:0}
-.legend{gap:12px;color:var(--color-text-secondary)}
-.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
-.progress{font-size:12px;color:var(--color-text-secondary)}
-.error{font-size:12px;color:var(--color-text-danger);white-space:pre-wrap;word-break:break-word}
-.queue{display:flex;flex-direction:column;gap:8px;font-size:12px;min-width:0}
-.queue .muted{color:var(--color-text-secondary)}
-.queue h2{margin:0;font-size:13px;font-weight:600}
-.job{display:flex;gap:8px 12px;align-items:center;flex-wrap:wrap;border:1px solid var(--color-border-primary);border-radius:var(--border-radius-md);padding:8px 10px;min-width:0}
-.job .what{flex:1;min-width:180px;display:flex;flex-direction:column;gap:2px;word-break:break-word}
-.job .title{font-weight:600}
+body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.45 var(--font-sans,Geist,sans-serif);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;-webkit-font-smoothing:antialiased}
+h1,h2,p,dl,dd{margin:0}
+h1,h2,strong{font-weight:600}
+h1,h2{font-size:14px;line-height:20px}
+dd{font-size:13px}
+.muted,dt{font-size:12px;color:var(--muted)}
+.eyebrow{color:var(--muted);font-size:12px}
+.icon{width:16px;height:16px;flex:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;fill:none}
+.row,header,button,summary,.badge,.group{display:flex;gap:8px;align-items:center}
+.row{flex-wrap:wrap}
+.grow{flex:1;min-width:0}
+header{min-height:44px;padding:7px var(--pad)}
+header>.icon{color:var(--muted)}
+header .grow{display:flex;align-items:baseline;gap:8px}
+header .eyebrow{flex:none}
+header .eyebrow:before{content:"\00b7";margin-right:8px}
+.badge{gap:5px;font-size:12px;font-weight:500;color:var(--muted)}
+.badge .icon{width:14px;height:14px}
+.good{color:var(--good)}
+.bad{color:var(--bad)}
+.accent{color:var(--accent)}
+button,input[type=time]{min-height:28px;justify-content:center;gap:6px;font:inherit;font-size:12px;font-weight:500;color:inherit;background:var(--panel);border:1px solid var(--input);border-radius:var(--small);padding:4px 9px;cursor:pointer;transition:background .14s,color .14s,scale .12s}
+button.square,.group button{color:var(--muted);background:transparent;border-color:transparent}
+button.square{padding:0;width:28px;flex:none}
+button:disabled{opacity:.4;cursor:default}
+button:enabled:hover,summary:hover{background:var(--hover);color:var(--ink)}
+button:enabled:active{scale:.97}
+:focus-visible{outline:2px solid var(--ring);outline-offset:-2px}
+.primary,.primary:enabled:hover{background:var(--ink);color:var(--paper);border-color:transparent}
+.primary:enabled:hover{background:color-mix(in srgb,var(--ink) 90%,var(--paper))}
+.group{gap:2px}
+button[aria-pressed=true],button[aria-pressed=true]:enabled:hover{background:var(--selected);color:var(--ink)}
+.view-wrap{display:flex;flex-direction:column;border-block:1px solid var(--line)}
+.stage{position:relative;isolation:isolate;height:clamp(254px,47vw,440px);background:radial-gradient(ellipse at 50% 40%,color-mix(in srgb,var(--panel) 96%,var(--ink)),color-mix(in srgb,var(--subtle) 24%,var(--paper)))}
+.view{position:absolute;inset:0}
+.view canvas{width:100%;height:100%;display:block;cursor:grab}
+.view canvas:active{cursor:grabbing}
+.toolbar{display:flex;align-items:center;gap:8px;padding:5px calc(var(--pad) - 4px);border-top:1px solid var(--line)}
+#angles:after{content:"";height:16px;border-left:1px solid var(--line);margin-left:6px}
+.toolbar .zoom{margin-left:auto}
+.axes{position:absolute;left:6px;bottom:4px;width:56px;height:56px;font-size:12px;font-weight:500;pointer-events:none}
+.hint{position:absolute;bottom:10px;right:var(--pad);pointer-events:none;font-size:11px;color:var(--muted);text-shadow:0 0 4px var(--paper)}
+.no-paths{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:max-content;max-width:95%;font-size:12px;justify-content:center;padding:8px 10px 8px 14px;border:1px solid var(--line);background:var(--panel);border-radius:var(--radius)}
+.progress,.notice{display:flex;align-items:center;gap:10px;padding:12px var(--pad);font-size:12px;background:var(--panel)}
+.progress{color:var(--muted)}
+.progress:before{content:"";width:13px;height:13px;border:2px solid var(--line);border-top-color:var(--accent-fill);border-radius:50%;animation:spin .8s linear infinite}
+.notice{color:var(--accent);background:var(--tint)}
+.notice.bad{color:var(--bad);background:color-mix(in srgb,var(--bad) 8%,var(--paper))}
+#errorText{white-space:pre-wrap}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes enter{from{opacity:0;transform:translateY(3px)}}
+.metrics{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px 16px;padding:12px var(--pad)}
+.metrics>div{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 8px}
+.metrics dd{font-weight:500}
+.details{border-top:1px solid var(--line);font-size:13px}
+summary{cursor:pointer;list-style:none;color:var(--muted);padding:9px var(--pad)}
+summary::-webkit-details-marker{display:none}
+summary:after{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:-3px 3px 0}
+details[open]>summary:after{transform:rotate(225deg);margin-top:3px}
+.facts,.checks{padding:4px var(--pad) 14px;display:grid;gap:8px 16px;animation:enter .18s ease-out}
+.facts{grid-template-columns:minmax(80px,auto) minmax(0,1fr)}
+.check{display:flex;align-items:baseline;gap:8px}
+.check .icon{align-self:flex-start}
+.check strong{flex:0 0 34%}
+.check span{color:var(--muted)}
+.controls{padding:9px var(--pad) 7px;border-bottom:1px solid var(--line);font-size:13px}
+.scrub{flex-wrap:nowrap;margin:3px 0}
+.scrub #play{color:var(--ink);background:var(--selected)}
+.scrub input{flex:1;min-width:0;height:28px;cursor:pointer;appearance:none;background:linear-gradient(to right,var(--accent-fill) var(--fill,0%),var(--input) 0) center / 100% 4px no-repeat;margin:0}
+.scrub input::-webkit-slider-thumb{appearance:none;width:13px;height:13px;border-radius:50%;background:var(--paper);box-shadow:0 0 0 2px var(--accent-fill)}
+.scrub input::-moz-range-thumb{background:var(--paper);border:2px solid var(--accent-fill)}
+.legend{gap:2px 6px}
+.legend button,.legend button[aria-pressed=true]{color:var(--ink);background:transparent;border-color:transparent;padding:3px 6px}
+.legend button:enabled:hover{background:var(--hover)}
+.legend button[aria-pressed=false]{color:var(--muted)}
+.legend button:before{content:"";width:8px;height:8px;border-radius:50%;background:var(--sw)}
+.legend button[aria-pressed=false]:before{background:transparent;box-shadow:inset 0 0 0 1.5px var(--muted)}
+#zLabel{margin-right:auto}
+.device-head,.job,.spool,.device-info,.empty,.footnote{padding:11px var(--pad);border-top:1px solid var(--line)}
+.device-head{background:color-mix(in srgb,var(--panel) 62%,var(--paper));gap:8px;padding-block:8px;font-size:13px}
+.device-head .icon{color:var(--muted)}
+.device-head .badge{margin-left:auto}
+.device-head strong{min-width:80px}
+.empty{text-align:center;padding-block:22px}
+.empty .icon{width:22px;height:22px;color:var(--muted);margin-bottom:4px}
+.empty p{margin-top:4px}
+.job{position:relative;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.job .what{flex:1;min-width:110px}
+.job .title,.spool strong{font-size:14px;font-weight:500}
+.job .muted,.spool .muted{margin-top:2px}
+.job .pos{font-size:12px;min-width:18px;color:var(--muted)}
+.job .filename{font:11px/1.5 var(--font-mono,monospace);color:var(--muted);margin-top:4px}
+.job.active,.job.selected{--muted:var(--muted-on-tint);background:var(--tint);box-shadow:inset 2px 0 var(--accent-fill)}
+.job .action{min-width:68px}
 .job.movable{cursor:grab}
-.job.dragged{opacity:.4}
-.job.over{border-color:var(--color-text-primary)}
-.job .move{display:flex;flex-direction:column;gap:2px}
-.job .move button{font-size:10px;line-height:1;padding:3px 6px}
-.queue input[type=time]{font:inherit;color:inherit;background:var(--color-background-primary);border:1px solid var(--color-border-primary);border-radius:6px;padding:2px 6px}
-button:disabled{opacity:.45;cursor:default}
-body.full{height:100vh}
-body.full .wrap{height:100vh}
-body.full .view-wrap{flex:1;min-height:0}
-body.full .view{flex:1;height:auto;min-height:200px}
+.job.dragged{opacity:.5}
+.job.over{box-shadow:inset 0 -3px var(--accent-fill);background:var(--tint)}
+.job .move{display:flex;gap:2px}
+.confirm{display:grid;width:100%;gap:10px;cursor:default;animation:enter .16s ease-out;font-size:13px}
+.confirm .group{padding:2px;background:var(--paper);border:1px solid var(--line);border-radius:var(--radius)}
+.confirm .primary{margin-left:auto}
+.confirm .note{font-size:12px;max-width:60ch}
+.footnote{font-size:12px;color:var(--muted)}
+.job .scheduled{margin-top:4px;color:var(--accent);font-weight:600;font-size:12px}
+.job .scheduled .icon{width:14px}
+.spool{display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:center;gap:7px 10px}
+.spool .reel{width:24px;height:24px;display:grid;place-items:center;background:var(--filament);box-shadow:inset 0 0 0 1px var(--line);border-radius:50%}
+.reel:after{content:"";width:7px;height:7px;border:1px solid var(--line);border-radius:50%;background:var(--paper)}
+.meter{border-radius:4px;overflow:hidden;height:4px;background:var(--line)}
+.meter span{display:block;height:100%;background:var(--accent-fill);border-radius:4px}
+.spool .meter{grid-column:2/-1}
+.spool .amount{text-align:right}
+.device-info .meter{margin:8px 0 4px}
+.device-info .temperatures{margin-top:10px;gap:16px}
+.device-info .message{margin-top:8px}
+body.full main{display:flex;flex-direction:column;min-height:100dvh}
+body.full .view-wrap{flex:1 0 300px}
+body.full .stage{flex:1;height:auto}
+@media(max-width:600px){
+  .hint{display:none}
+  .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .metrics>div{display:block}
+  .metrics .wide{grid-column:1/-1;display:flex}
+  .check{flex-wrap:wrap;gap:3px 8px}
+  .check strong{flex:1}
+  .check span{width:100%;padding-left:25px}
+  .job{gap:8px}
+  .job:has(.move+.action){display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 9px}
+  .job:has(.move+.action) :is(.pos,.what){grid-row:span 2;min-width:0}
+  .job .pos{min-width:16px}
+  .job .move{justify-content:center}
+  .job .confirm{grid-column:1/-1}
+}
+@media(max-width:420px){
+  header{gap:6px}
+  header .grow{display:block}
+  header .eyebrow:before,#angles:after{display:none}
+  .badge{max-width:36%}
+  .toolbar{gap:2px;justify-content:space-between}
+  .toolbar .zoom{margin:0}
+  .group button{padding-inline:5px}
+  .legend{gap:0;justify-content:space-between}
+  .legend button{gap:4px;padding-inline:2px;font-size:11px}
+  .confirm .primary{margin-left:0}
+}
+@media(pointer:coarse){button,.group button,.legend button{min-height:38px}button.square{width:38px}.hint{display:none}}
+@media(max-width:315px),(max-width:365px) and (pointer:coarse){
+  .toolbar{flex-wrap:wrap}
+  #angles{width:100%}
+  #angles button{flex:1}
+}
+@media(prefers-reduced-motion:reduce){*,*:before{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
-<div class="wrap" id="app">
-  <div id="summary" class="summary" hidden></div>
-  <div id="checks" class="checks" hidden></div>
-  <div id="queue" class="queue" hidden></div>
-  <div class="view-wrap" id="viewWrap">
-    <div id="view" class="view"></div>
-    <button id="full" class="btn-full" type="button">Fullscreen</button>
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <path id="file" d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v5q0 1 1 1h5"/>
+    <path id="list" d="M3 5h.5M3 12h.5M3 19h.5M8 5h13M8 12h13M8 19h13"/>
+    <path id="stack" d="m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5"/>
+    <path id="tick" d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0Zm-13 0 3 3 5-6"/>
+    <path id="alert" d="M11 4q1-2 2 0l9 15q1 2-1 2H3q-2 0-1-2L11 4Zm1 5v5m0 3v.3"/>
+    <path id="clock" d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0Zm-9-5v5l3 2"/>
+    <path id="expand" d="M14 3h7v7m0-7-7 7M3 14v7h7m-7 0 7-7"/>
+    <path id="collapse" d="M21 10h-7V3m0 7 7-7M3 14h7v7m0-7-7 7"/>
+    <path id="grid" d="m12 4 10 8-10 8-10-8zM7 8l10 8M17 8 7 16"/>
+    <path id="mesh" d="m12 2 9 5v10l-9 5-9-5V7zM3 17l9-15 9 15z"/>
+    <path id="fit" d="M4 10V5h5m6 0h5v5m0 4v5h-5m-6 0H4v-5m5-2a3 3 0 1 1 6 0 3 3 0 1 1-6 0"/>
+    <path id="minus" d="M5 12h14"/>
+    <path id="plus" d="M5 12h14m-7-7v14"/>
+    <path id="left" d="m14 6-6 6 6 6"/>
+    <path id="right" d="m10 6 6 6-6 6"/>
+    <path id="up" d="m6 15 6-6 6 6"/>
+    <path id="down" d="m6 9 6 6 6-6"/>
+    <path id="run" d="m6 4 13 8-13 8z" fill="currentColor"/>
+    <path id="pause" d="M8 5v14m8-14v14" stroke-width="4"/>
+    <path id="sliders" d="M4 7h4m4 0h8M4 17h8m4 0h4M8 4h4v6H8zm4 10h4v6h-4z"/>
+    <path id="printer" d="M3 20V4h18v16H3Zm0-4h18M8 4v5h8V4m-6 5 2 3 2-3m-5 11v1m6-1v1"/>
+    <path id="spool" d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0Zm-6 0a3 3 0 1 1-6 0 3 3 0 1 1 6 0Zm2 9h5"/>
+  </defs>
+</svg>
+<main id="app">
+  <header hidden>
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use id="kindIcon"/></svg>
+    <div class="grow"><h1 id="title"></h1><span class="eyebrow" id="eyebrow"></span></div>
+    <span id="status" role="status" hidden></span>
+    <button id="full" class="square" hidden></button>
+  </header>
+  <div id="error" class="notice bad" role="alert" hidden>
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#alert"/></svg>
+    <span class="grow" id="errorText"></span><button id="retry" hidden>Retry</button>
   </div>
-  <div id="controls" class="controls" hidden>
+  <div id="progress" class="progress" role="status">Waiting for a result&hellip;</div>
+  <section id="cards" hidden></section>
+  <section id="queue" hidden aria-label="Print queue"></section>
+  <div id="warnings" hidden></div>
+  <section class="view-wrap" id="viewWrap" aria-label="3D preview" hidden>
+    <div class="stage">
+      <div id="view" class="view"></div>
+      <div class="no-paths row" id="noPaths" hidden>No visible paths<button id="showPaths">Show all</button></div>
+      <svg id="axes" class="axes" viewBox="-36 -36 72 72" aria-hidden="true"></svg>
+      <div class="hint">Drag to orbit &middot; Scroll to zoom</div>
+    </div>
+    <div class="toolbar" role="group" aria-label="View controls">
+      <div class="group" id="angles" role="group" aria-label="Camera angle">
+        <button data-angle="iso" aria-label="Iso - Isometric view" title="Isometric view">Iso</button>
+        <button data-angle="top">Top</button><button data-angle="front">Front</button><button data-angle="right">Right</button>
+      </div>
+      <div class="group"><button class="square" id="wire" aria-pressed="false"></button><button class="square" id="floor" aria-pressed="true"></button></div>
+      <div class="group zoom"><button class="square" id="out"></button><button class="square" id="reset"></button><button class="square" id="in"></button></div>
+    </div>
+  </section>
+  <section id="controls" class="controls" aria-label="Toolpaths" hidden>
     <div class="row">
-      <button id="prev" type="button" aria-label="Previous layer">Prev</button>
+      <strong id="layerLabel"></strong><span id="zLabel" class="muted"></span>
+      <button id="solo" aria-pressed="false">Single layer</button>
+    </div>
+    <div class="row scrub">
+      <button id="play" class="square"></button>
+      <button id="prev" class="square"></button>
       <input id="slider" type="range" min="0" max="0" value="0" aria-label="Layer">
-      <button id="next" type="button" aria-label="Next layer">Next</button>
+      <button id="next" class="square"></button>
     </div>
-    <div class="row"><span id="layerLabel" class="layer-label"></span></div>
-    <div class="row legend">
-      <span><span class="sw" style="background:#e0892f"></span>wall</span>
-      <span><span class="sw" style="background:#3f7fc0"></span>infill</span>
-      <span><span class="sw" style="background:#59a14f"></span>support</span>
-      <span><span class="sw" style="background:#8c8c8c"></span>other</span>
-      <label><input id="travel" type="checkbox"> travel moves</label>
-    </div>
-  </div>
-  <div id="progress" class="progress mono" hidden></div>
-  <div id="error" class="error" hidden></div>
-</div>
+    <div class="row legend" id="legend" role="group" aria-label="Visible paths"></div>
+  </section>
+  <section id="summary" hidden aria-label="Properties"></section>
+  <section id="checks" hidden aria-label="Safety checks"></section>
+</main>
 
 <script>
 (function () {
@@ -124,16 +280,70 @@ body.full .view{flex:1;height:auto;min-height:200px}
   var ui = {
     summary: $('summary'), checks: $('checks'), view: $('view'), full: $('full'),
     controls: $('controls'), prev: $('prev'), next: $('next'), slider: $('slider'),
-    layerLabel: $('layerLabel'), travel: $('travel'), progress: $('progress'), error: $('error'),
+    layerLabel: $('layerLabel'), progress: $('progress'), error: $('error'),
     queue: $('queue'), viewWrap: $('viewWrap')
   };
-  var TYPE_COLOR = { wall: 0xe0892f, infill: 0x3f7fc0, support: 0x59a14f, other: 0x8c8c8c, travel: 0x9a9a9a };
+  var TYPE_COLOR = { wall: 0x518aec, infill: 0x14ae98, support: 0xa477db, other: 0x888994, travel: 0xd45294 };
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  function svg(tag, attrs) {
+    var node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    Object.entries(attrs).forEach(function ([key, value]) { node.setAttribute(key, value); });
+    return node;
+  }
+
+  function icon(name) {
+    var node = svg('svg', { class: 'icon', viewBox: '0 0 24 24', 'aria-hidden': true });
+    node.append(svg('use', { href: '#' + name }));
+    return node;
+  }
+
+  function iconButton(b, name, label) {
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.replaceChildren(icon(name));
+  }
+
+  function pressed(b) { return b.getAttribute('aria-pressed') === 'true'; }
+  function toggle(b) { b.setAttribute('aria-pressed', !pressed(b)); }
+  function words(s) {
+    return String(s).replace(/_/g, ' ').replace(/^./, function (c) { return c.toUpperCase(); });
+  }
+
+  function heading(symbol, title, section) {
+    document.querySelector('header').hidden = false;
+    $('kindIcon').setAttribute('href', '#' + symbol);
+    $('eyebrow').textContent = section;
+    $('title').textContent = title;
+  }
+
+  function status(text, tone, symbol) {
+    var s = $('status');
+    s.className = 'badge ' + (tone || '');
+    s.hidden = !text;
+    s.textContent = text || '';
+    if (symbol) s.prepend(icon(symbol));
+  }
+
+  function progress(text) {
+    ui.progress.hidden = !text;
+    ui.progress.textContent = text || '';
+  }
 
   // ---------- errors ----------
-  function showError(err) {
+  function showError(err, retry) {
     var msg = err && err.message ? err.message : String(err || '');
-    ui.error.textContent = msg;
+    $('errorText').textContent = msg;
+    $('retry').hidden = !retry;
+    $('retry').onclick = retry || null;
     ui.error.hidden = !msg;
+    if (msg) progress('');
   }
   window.addEventListener('error', function (e) { showError(e.message || 'Script error'); });
   window.addEventListener('unhandledrejection', function (e) { showError(e.reason || 'Unhandled error'); });
@@ -180,18 +390,20 @@ body.full .view{flex:1;height:auto;min-height:200px}
 
   function setFull(on) {
     document.body.classList.toggle('full', !!on);
-    ui.full.textContent = on ? 'Inline' : 'Fullscreen';
+    iconButton(ui.full, on ? 'collapse' : 'expand', on ? 'Exit fullscreen' : 'Fullscreen');
   }
   ui.full.addEventListener('click', function () {
     var wantFull = !document.body.classList.contains('full');
     request('ui/request-display-mode', { mode: wantFull ? 'fullscreen' : 'inline' }).then(function (res) {
       setFull(res && res.mode ? res.mode === 'fullscreen' : wantFull);
-    }, function () { /* host does not support display modes: ignore */ });
+    }, function () { ui.full.hidden = true; });
   });
+  setFull(false);
+  var canExpand = true;
 
   if (window.ResizeObserver) {
     new ResizeObserver(function () {
-      notify('ui/notifications/size-changed', { height: document.documentElement.scrollHeight });
+      notify('ui/notifications/size-changed', { height: document.body.scrollHeight });
     }).observe(document.body);
   }
 
@@ -208,87 +420,128 @@ body.full .view{flex:1;height:auto;min-height:200px}
       });
     }
     if (ctx.displayMode === 'fullscreen' || ctx.displayMode === 'inline') setFull(ctx.displayMode === 'fullscreen');
+    if (Array.isArray(ctx.availableDisplayModes)) {
+      canExpand = ctx.availableDisplayModes.includes('fullscreen');
+      ui.full.hidden = !canExpand || ui.viewWrap.hidden;
+    }
     dark = isDark();
     if (scene) {
-      if (hlMat) hlMat.color.set(dark ? 0xffffff : 0x111111);
       if (groundSpec) setGround(groundSpec);
+      invalidate();
     }
   }
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () { applyContext({}); });
 
   // ---------- host messages ----------
   function onNotification(method, params) {
     if (method === 'ui/notifications/host-context-changed') {
       applyContext(params);
     } else if (method === 'ui/notifications/tool-result') {
-      var sc = (params && params.structuredContent) || {};
-      // The queue card draws without three.js.
-      if (sc.viewer && sc.viewer.kind === 'queue') showQueue(sc);
-      else ready.then(function () { showResult(params || {}); }, function () { /* error already shown */ });
+      showResult(params);
     }
     // tool-input carries nothing the viewer needs before the result arrives
   }
 
   // ---------- three.js (dynamic import works through the import map) ----------
   var T = null, OrbitControls = null;
-  var ready = Promise.all([
-    import('three'),
-    import('three/addons/controls/OrbitControls.js')
-  ]).then(function (m) {
-    T = m[0];
-    OrbitControls = m[1].OrbitControls;
-  });
-  ready.catch(function () { showError('Could not load three.js from cdn.jsdelivr.net.'); });
+  async function loadRenderer() {
+    if (T) return;
+    try {
+      [T, { OrbitControls }] = await Promise.all([import('three'), import('three/addons/controls/OrbitControls.js')]);
+    } catch {
+      throw new Error('3D preview unavailable. Check your connection to cdn.jsdelivr.net.');
+    }
+  }
 
   // ---------- scene ----------
   var scene = null, camera = null, renderer = null, controls = null;
-  var content = null, ground = null, groundSpec = null;
-  var hl = null, hlMat = null, hlIdx = -1;
-  var mats = {}, layerObjs = new Map(), showTravel = false;
+  var content = null, ground = null, groundSpec = null, sun = null;
+  var mats = {}, layerObjs = new Map(), paths = {};
   var load = null, loadGen = 0, curTotal = 0;
+  var renderFrame = 0;
 
-  function lineMat(t) {
-    if (!mats[t]) {
-      mats[t] = new T.LineBasicMaterial({ color: TYPE_COLOR[t] !== undefined ? TYPE_COLOR[t] : TYPE_COLOR.other });
-      mats[t].userData.shared = true;
+  function lineMat(t, shade) {
+    var key = t + shade;
+    if (!mats[key]) {
+      mats[key] = new T.LineBasicMaterial({ color: TYPE_COLOR[t] });
+      mats[key].color.multiplyScalar(0.42 + 0.58 * shade);
+      mats[key].userData.shared = true;
     }
-    return mats[t];
+    return mats[key];
   }
 
   function ensureScene() {
     if (renderer) return;
-    renderer = new T.WebGLRenderer({ antialias: true, alpha: true });
+    try {
+      renderer = new T.WebGLRenderer({ antialias: true, alpha: true });
+    } catch {
+      throw new Error('3D preview needs WebGL 2. Enable hardware acceleration in your browser and try again.');
+    }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.domElement.setAttribute('aria-label', 'Drag to orbit, right-drag to pan, scroll or pinch to zoom.');
     ui.view.appendChild(renderer.domElement);
     scene = new T.Scene();
     camera = new T.PerspectiveCamera(35, 1, 0.1, 100000);
     camera.position.set(200, 200, 200);
     controls = new OrbitControls(camera, renderer.domElement);
     // Once the person moves the view, loading more pages no longer re-frames it.
-    controls.addEventListener('start', function () { if (load) load.userMoved = true; });
-    controls.enableDamping = true;
-    scene.add(new T.HemisphereLight(0xffffff, 0x667080, 1.6));
-    var sun = new T.DirectionalLight(0xffffff, 1.2);
-    sun.position.set(1, 2, 1.5);
-    scene.add(sun);
+    controls.addEventListener('start', function () {
+      if (load) load.userMoved = true;
+      selectAngle(null);
+    });
+    controls.addEventListener('change', invalidate);
+    controls.enableDamping = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    controls.dampingFactor = 0.17;
+    scene.add(new T.HemisphereLight(0xfffcf4, 0x948696, 1.65));
+    sun = new T.DirectionalLight(0xfff4dc, 2.45);
+    sun.position.set(-3, 5, 3);
+    var rim = new T.DirectionalLight(0xffffff, 1.9);
+    rim.position.set(2, 2, -4);
+    scene.add(sun, sun.target, rim);
+    renderer.shadowMap.autoUpdate = false;
     content = new T.Group();
     scene.add(content);
-    hlMat = new T.LineBasicMaterial({ color: dark ? 0xffffff : 0x111111 });
-    hlMat.userData.shared = true;
     new ResizeObserver(resize).observe(ui.view);
     resize();
-    (function loop() {
-      requestAnimationFrame(loop);
+  }
+
+  // A long thread may have many viewers. Only draw frames while something is changing.
+  function invalidate() {
+    if (renderFrame || !renderer || ui.viewWrap.hidden) return;
+    renderFrame = requestAnimationFrame(function () {
+      renderFrame = 0;
       controls.update();
+      drawAxes();
       renderer.render(scene, camera);
-    })();
+    });
+  }
+
+  var axes = [['X', 1, 0, 0, '#d75640'], ['Y', 0, 0, -1, '#299c79'], ['Z', 0, 1, 0, '#518ad9']].map(function (a) {
+    var line = svg('line', { stroke: a[4], 'stroke-width': 2, 'stroke-linecap': 'round' });
+    var label = svg('text', { fill: a[4], 'text-anchor': 'middle' });
+    label.textContent = a[0];
+    $('axes').append(line, label);
+    return { xyz: a.slice(1, 4), line, label };
+  });
+  function drawAxes() {
+    var q = camera.quaternion.clone().invert();
+    axes.forEach(function (a) {
+      var v = new T.Vector3(...a.xyz).applyQuaternion(q);
+      a.line.setAttribute('x2', v.x * 19);
+      a.line.setAttribute('y2', -v.y * 19);
+      a.label.setAttribute('x', v.x * 28);
+      a.label.setAttribute('y', 4 - v.y * 28);
+    });
   }
 
   function resize() {
-    if (!renderer) return;
+    if (!renderer || ui.viewWrap.hidden) return;
     var w = ui.view.clientWidth || 300, h = ui.view.clientHeight || 300;
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    if (load && !load.userMoved) frame(load.box);
+    invalidate();
   }
 
   function disposeTree(obj, keepShared) {
@@ -300,13 +553,11 @@ body.full .view{flex:1;height:auto;min-height:200px}
 
   function disposeContent() {
     if (!content) return;
-    while (content.children.length) {
-      var c = content.children.pop();
-      disposeTree(c, true);
-    }
+    disposeTree(content, true);
+    content.clear();
     layerObjs.clear();
-    hl = null;
-    hlIdx = -1;
+    if (ground) { scene.remove(ground); disposeTree(ground, false); }
+    groundSpec = ground = null;
   }
 
   function setGround(spec) {
@@ -314,8 +565,11 @@ body.full .view{flex:1;height:auto;min-height:200px}
     groundSpec = spec;
     if (ground) { scene.remove(ground); disposeTree(ground, false); }
     ground = new T.Group();
-    var c1 = dark ? 0x4a505a : 0xb9bec6, c2 = dark ? 0x2c3038 : 0xdde1e6;
-    var grid = new T.GridHelper(spec.size, Math.max(1, Math.round(spec.size / 10)), c1, c2);
+    var c1 = dark ? 0x979c9d : 0x7c899c, c2 = dark ? 0x707677 : 0x9eacbd;
+    var grid = new T.GridHelper(spec.size, spec.divisions, c1, c2);
+    grid.material.transparent = true;
+    grid.material.opacity = dark ? 0.17 : 0.22;
+    grid.material.depthWrite = false;
     grid.position.set(spec.cx, spec.y, spec.cz);
     ground.add(grid);
     if (spec.bed) {
@@ -327,27 +581,53 @@ body.full .view{flex:1;height:auto;min-height:200px}
       fill.position.set(spec.cx, spec.y - 0.3, spec.cz);
       edges.position.copy(fill.position);
       ground.add(fill, edges);
+    } else {
+      var shadow = new T.Mesh(new T.PlaneGeometry(spec.size, spec.size),
+        new T.ShadowMaterial({ opacity: dark ? 0.34 : 0.14, depthWrite: false }));
+      shadow.rotateX(-Math.PI / 2);
+      shadow.position.copy(grid.position);
+      shadow.receiveShadow = true;
+      ground.add(shadow);
     }
+    ground.visible = pressed($('floor'));
     scene.add(ground);
+    invalidate();
   }
 
   function groundSpecFor(bed, box) {
-    if (bed) return { bed: bed, cx: bed.x / 2, cz: -bed.y / 2, y: 0, size: Math.max(bed.x, bed.y) };
+    if (bed) return { bed: bed, cx: bed.x / 2, cz: -bed.y / 2, y: 0, size: Math.max(bed.x, bed.y), divisions: 32 };
     var s = box.getSize(new T.Vector3()), c = box.getCenter(new T.Vector3());
-    return { bed: null, cx: c.x, cz: c.z, y: box.min.y, size: Math.max(s.x, s.z) * 1.4 + 10 };
+    // A CAD model hasn't been placed on the bed yet. Centre the drafting grid on the part.
+    var spacing = Math.max(1, Math.pow(2, Math.round(Math.log2(Math.max(s.x, s.y, s.z) / 10))));
+    return { bed: null, cx: c.x, cz: c.z, y: box.min.y - spacing * 0.02, size: spacing * 80, divisions: 80 };
   }
 
-  function frame(box) {
+  var angles = { iso: [0.75, 0.78, 1], top: [0, 1, 0.00001], front: [0, 0, 1], right: [1, 0, 0] };
+  function frame(box, angle) {
     if (!box || box.isEmpty()) return;
-    var c = box.getCenter(new T.Vector3()), s = box.getSize(new T.Vector3());
-    var r = Math.max(s.x, s.y, s.z, 10) * 0.5;
-    var dist = r / Math.sin(Math.PI * camera.fov / 360) * 2;
-    var dir = new T.Vector3(0.8, 0.7, 1).normalize();
+    angle = angle || load.angle;
+    var c = box.getCenter(new T.Vector3()), s = box.getSize(new T.Vector3()).multiplyScalar(0.5);
+    var dir = new T.Vector3(...angles[angle]).normalize();
+    var right = new T.Vector3().crossVectors(camera.up, dir).normalize();
+    var up = new T.Vector3().crossVectors(dir, right);
+    // Fit the eight projected corners, including in portrait frames and under the floating tools.
+    var slope = Math.tan(camera.fov * Math.PI / 360);
+    var dist = 1;
+    for (var i = 0; i < 8; i++) {
+      var corner = new T.Vector3(i & 1 ? s.x : -s.x, i & 2 ? s.y : -s.y, i & 4 ? s.z : -s.z);
+      var x = Math.abs(corner.dot(right)) / (camera.aspect * 0.84);
+      var y = Math.abs(corner.dot(up)) / 0.72;
+      dist = Math.max(dist, corner.dot(dir) + Math.max(x, y) / slope);
+    }
     controls.target.copy(c);
     camera.position.copy(c).addScaledVector(dir, dist);
+    camera.near = dist / 10000;
     camera.far = Math.max(1000, dist * 20);
+    controls.minDistance = dist * 0.015;
+    controls.maxDistance = dist * 8;
     camera.updateProjectionMatrix();
     controls.update();
+    invalidate();
   }
 
   function geometryFromArray(arr) {
@@ -358,15 +638,13 @@ body.full .view{flex:1;height:auto;min-height:200px}
   }
 
   // ---------- model pages ----------
-  function buildModel(ld) {
-    var keys = Object.keys(ld.chunks).map(Number).sort(function (a, b) { return a - b; });
-    var total = 0, i, off = 0;
-    keys.forEach(function (k) { total += ld.chunks[k].length; });
-    if (!total) return;
-    var arr = new Float32Array(total);
-    keys.forEach(function (k) { arr.set(ld.chunks[k], off); off += ld.chunks[k].length; });
+  function buildModel(ld, page) {
+    if (!page.positions || !page.positions.length) return;
+    var arr = new Float32Array(page.positions);
+    ld.triangles += arr.length / 9;
+    ld.total = page.triangle_count;
     // data is Z-up; the scene is Y-up: (x, y, z) -> (x, z, -y)
-    for (i = 0; i + 2 < total; i += 3) {
+    for (var i = 0; i + 2 < arr.length; i += 3) {
       var y = arr[i + 1];
       arr[i + 1] = arr[i + 2];
       arr[i + 2] = -y;
@@ -374,28 +652,30 @@ body.full .view{flex:1;height:auto;min-height:200px}
     var g = new T.BufferGeometry();
     g.setAttribute('position', new T.BufferAttribute(arr, 3));
     g.computeVertexNormals();
-    g.computeBoundingBox();
-
-    var box;
-    if (ld.bbox && ld.bbox.min && ld.bbox.max) {
-      var a = ld.bbox.min, b = ld.bbox.max;
-      box = new T.Box3(new T.Vector3(a[0], a[2], -b[1]), new T.Vector3(b[0], b[2], -a[1]));
+    if (page.bbox) {
+      var a = page.bbox.min, b = page.bbox.max;
+      ld.box.set(new T.Vector3(a[0], a[2], -b[1]), new T.Vector3(b[0], b[2], -a[1]));
     } else {
-      box = g.boundingBox.clone();
+      g.computeBoundingBox();
+      ld.box.union(g.boundingBox);
     }
 
-    disposeContent();
-    content.add(new T.Mesh(g, new T.MeshStandardMaterial({
-      color: 0x9fb0c2, roughness: 0.55, metalness: 0.05, side: T.DoubleSide
-    })));
-    if (!ld.grounded) {
-      ld.grounded = true;
-      setGround(groundSpecFor(ld.bed, box));
-    }
-    if (!ld.framed) {
-      ld.framed = true;
-      frame(box);
-    }
+    var mesh = new T.Mesh(g, new T.MeshStandardMaterial({
+      color: 0x557fbb, roughness: 0.48, metalness: 0.08, side: T.DoubleSide, wireframe: pressed($('wire'))
+    }));
+    mesh.castShadow = true;
+    content.add(mesh);
+    var span = ld.box.getSize(new T.Vector3()).length();
+    ld.box.getCenter(sun.target.position);
+    sun.position.set(-0.42, 1.6, 0.5).multiplyScalar(span).add(sun.target.position);
+    Object.assign(sun.shadow.camera, { left: -span, right: span, top: span, bottom: -span, far: span * 4 });
+    sun.shadow.camera.updateProjectionMatrix();
+    sun.shadow.radius = 5;
+    renderer.shadowMap.enabled = sun.castShadow = !pressed($('wire'));
+    renderer.shadowMap.needsUpdate = true;
+    if (!ground) setGround(groundSpecFor(null, ld.box));
+    if (!ld.userMoved) frame(ld.box);
+    invalidate();
   }
 
   // ---------- gcode layers ----------
@@ -411,125 +691,77 @@ body.full .view{flex:1;height:auto;min-height:200px}
       }
     });
     var group = new T.Group();
-    var travel = [], extr = [];
+    var box = new T.Box3();
     Object.keys(parts).forEach(function (t) {
       var arr = parts[t];
       if (!arr.length) return;
-      var obj = new T.LineSegments(geometryFromArray(arr), lineMat(t));
-      obj.visible = t !== 'travel' || showTravel;
+      var obj = new T.LineSegments(geometryFromArray(arr), lineMat(t, 1));
+      obj.name = t;
       group.add(obj);
-      if (t === 'travel') travel.push(obj);
-      else for (var j = 0; j < arr.length; j++) extr.push(arr[j]);
+      // Frame the part, not where the head travels to (home, purge line).
+      if (t !== 'travel') box.union(obj.geometry.boundingBox);
     });
     content.add(group);
-    var box = new T.Box3();
-    // Frame the part, not where the head travels to (home, purge line).
-    group.children.forEach(function (o) { if (travel.indexOf(o) < 0) box.union(o.geometry.boundingBox); });
-    var lo = { group: group, travel: travel, z: z, extr: extr, box: box };
-    layerObjs.set(l.index, lo);
-    return lo;
-  }
-
-  function updateHighlight(n) {
-    var lo = layerObjs.get(n);
-    if (n === hlIdx && (hl || !lo || !lo.extr.length)) return;
-    if (hl) { content.remove(hl); hl.geometry.dispose(); hl = null; }
-    hlIdx = lo ? n : -1;
-    if (!lo || !lo.extr.length) return;
-    hl = new T.LineSegments(geometryFromArray(lo.extr), hlMat);
-    content.add(hl);
+    layerObjs.set(l.index, { group, z });
+    return box;
   }
 
   function currentLayer() { return Number(ui.slider.value) || 0; }
 
   function updateVisibility() {
-    var n = currentLayer();
+    var n = currentLayer(), solo = pressed($('solo'));
+    var visible = false;
+    // Shade lower layers to show depth, keeping the current paths in their full legend colours.
     layerObjs.forEach(function (lo, idx) {
-      lo.group.visible = idx <= n;
-      lo.travel.forEach(function (o) { o.visible = showTravel; });
+      lo.group.visible = solo ? idx === n : idx <= n;
+      if (!lo.group.visible) return;
+      var shade = idx === n ? 1 : Math.round(16 * idx / n) / 20;
+      lo.group.children.forEach(function (o) {
+        o.material = lineMat(o.name, shade);
+        o.visible = pressed(paths[o.name]);
+        if (o.visible) visible = true;
+      });
     });
-    updateHighlight(n);
+    $('noPaths').hidden = visible || !layerObjs.size;
     updateLabel();
+    invalidate();
   }
 
   function updateLabel() {
     if (!load || load.viewer.kind !== 'gcode') return;
     var n = currentLayer();
     var lo = layerObjs.get(n);
-    ui.layerLabel.textContent = 'Layer ' + n + ' / ' + curTotal + ', z = ' + (lo ? lo.z.toFixed(2) + ' mm' : '-');
+    ui.layerLabel.textContent = 'Layer ' + (n + 1) + ' / ' + curTotal;
+    $('zLabel').textContent = lo ? 'Z ' + lo.z.toFixed(2) + ' mm' : '';
+    ui.slider.setAttribute('aria-valuetext', ui.layerLabel.textContent + ', ' + $('zLabel').textContent);
+    var max = Number(ui.slider.max);
+    ui.slider.style.setProperty('--fill', (max ? n / max * 100 : 100) + '%');
+    ui.prev.disabled = n === 0;
+    ui.next.disabled = n === max;
+    $('play').disabled = ui.slider.disabled = max === 0;
   }
 
-  function setSliderRange(ld) {
-    var maxIdx = -1;
-    ld.layers.forEach(function (l, i) { if (i > maxIdx) maxIdx = i; });
-    var total = Math.max(ld.layerCount || 0, maxIdx + 1);
-    var max = Math.max(0, total - 1);
-    var atMax = !ld.sliderSet || ui.slider.value === ui.slider.max;
-    ui.slider.max = String(max);
-    if (atMax) ui.slider.value = String(max);
-    ld.sliderSet = true;
-    curTotal = total;
-  }
-
-  function buildLayers(ld) {
-    var fresh = [];
-    ld.layers.forEach(function (l, idx) { if (!layerObjs.has(idx)) fresh.push(l); });
-    fresh.forEach(function (l) { ld.box.union(addLayer(l).box); });
-    if (!ld.grounded && (ld.bed || !ld.box.isEmpty())) {
-      ld.grounded = true;
-      setGround(groundSpecFor(ld.bed, ld.box));
-    }
+  function buildLayers(ld, page) {
+    var follow = ui.slider.value === ui.slider.max;
+    var max = Number(ui.slider.max);
+    (page.layers || []).forEach(function (l) {
+      if (layerObjs.has(l.index)) return;
+      ld.box.union(addLayer(l));
+      max = Math.max(max, l.index);
+    });
+    if (!ground && (page.bed || !ld.box.isEmpty())) setGround(groundSpecFor(page.bed, ld.box));
     if (!ld.userMoved && !ld.box.isEmpty()) frame(ld.box);
-    if (fresh.length || !ld.sliderSet) setSliderRange(ld);
+    // Don't scrub into pages that haven't arrived yet. Server indices start at zero.
+    curTotal = page.layer_count || layerObjs.size;
+    ui.slider.max = String(max);
+    if (follow) ui.slider.value = String(max);
+    ui.controls.hidden = !layerObjs.size;
     updateVisibility();
   }
 
-  // ---------- page loading (at most 4 tools/call in flight) ----------
+  // ---------- page loading ----------
   function textOf(res) {
     return (res && res.content && res.content[0] && res.content[0].text) || 'Tool call failed.';
-  }
-
-  function absorb(ld, sc, page) {
-    if (ld.viewer.kind === 'model') {
-      if (sc.bed) ld.bed = sc.bed;
-      if (sc.bbox) ld.bbox = sc.bbox;
-      if (Array.isArray(sc.positions) && sc.positions.length) ld.chunks[page] = sc.positions;
-      buildModel(ld);
-    } else {
-      if (sc.bed) ld.bed = sc.bed;
-      if (typeof sc.layer_count === 'number') ld.layerCount = sc.layer_count;
-      (sc.layers || []).forEach(function (l) {
-        if (typeof l.index === 'number' && !ld.layers.has(l.index)) ld.layers.set(l.index, l);
-      });
-      buildLayers(ld);
-    }
-  }
-
-  function fail(ld, err) {
-    ld.queue.length = 0;
-    showError(err);
-  }
-
-  function updateProgress(ld) {
-    var done = ld.inFlight === 0 && ld.queue.length === 0, text;
-    if (ld.viewer.kind === 'gcode') {
-      var built = layerObjs.size;
-      text = done ? built + ' layers loaded'
-        : 'Loading layers ' + built + (ld.layerCount ? '/' + ld.layerCount : '');
-    } else {
-      var tris = 0;
-      Object.keys(ld.chunks).forEach(function (k) { tris += ld.chunks[k].length / 9; });
-      text = done ? tris + ' triangles' : 'Loading mesh, ' + tris + ' triangles so far';
-    }
-    ui.progress.textContent = text;
-    ui.progress.hidden = false;
-  }
-
-  function pump(ld) {
-    while (ld.gen === loadGen && ld.inFlight < 4 && ld.queue.length) {
-      fetchPage(ld, ld.queue.shift());
-    }
-    if (ld.gen === loadGen) updateProgress(ld);
   }
 
   // T3 Code only calls tools while the thread that made this view is running. The server serves the same pages
@@ -554,72 +786,315 @@ body.full .view{flex:1;height:auto;min-height:200px}
     });
   }
 
-  function fetchPage(ld, page) {
-    ld.inFlight++;
-    var args = Object.assign({}, ld.viewer.args || {}, { page: page });
-    getPage(ld, args).then(function (res) {
-      if (ld.gen !== loadGen) return;
-      ld.inFlight--;
-      try {
-        if (res && res.isError) throw new Error(textOf(res));
-        var sc = (res && res.structuredContent) || {};
-        absorb(ld, sc, page);
-        if (typeof sc.next_page === 'number' && !ld.seen[sc.next_page]) {
-          ld.seen[sc.next_page] = true;
-          ld.queue.push(sc.next_page);
-        }
-      } catch (err) { fail(ld, err); }
-      pump(ld);
-    }, function (err) {
-      if (ld.gen !== loadGen) return;
-      ld.inFlight--;
-      fail(ld, err);
-      pump(ld);
-    });
+  async function loadPages(ld) {
+    var page = 0, seen = new Set(), model = ld.viewer.kind === 'model';
+    while (typeof page === 'number' && !seen.has(page)) {
+      seen.add(page);
+      var res = await getPage(ld, Object.assign({}, ld.viewer.args, { page }));
+      if (ld !== load) return;
+      if (!res || res.isError || !res.structuredContent) throw new Error(textOf(res));
+      var sc = res.structuredContent;
+      if (model) buildModel(ld, sc);
+      else buildLayers(ld, sc);
+      var amount = model ? ld.triangles : layerObjs.size;
+      var total = model ? ld.total : curTotal;
+      page = sc.next_page;
+      progress('Loading ' + (model ? 'mesh' : 'layers') + ' \u00b7 ' + amount.toLocaleString() +
+        (total ? ' / ' + total.toLocaleString() : ''));
+    }
+    if (ld.box.isEmpty()) throw new Error(model ? 'The model has no triangles to display.' : 'No printable paths were found.');
+    progress('');
   }
 
   // ---------- summary and checks ----------
-  function el(tag, cls, text) {
-    var e = document.createElement(tag);
-    if (cls) e.className = cls;
-    if (text != null) e.textContent = text;
-    return e;
+  function disclosure(label, symbol, tone) {
+    var details = el('details', 'details');
+    var summary = el('summary', tone, label);
+    summary.prepend(icon(symbol));
+    details.append(summary);
+    return details;
   }
 
-  function renderSummary(s) {
-    ui.summary.textContent = '';
-    var keys = s && typeof s === 'object' ? Object.keys(s) : [];
-    ui.summary.hidden = !keys.length;
-    keys.forEach(function (k) {
-      var v = s[k];
-      ui.summary.appendChild(el('div', 'k', k.replace(/_/g, ' ')));
-      ui.summary.appendChild(el('div', 'v mono', v !== null && typeof v === 'object' ? JSON.stringify(v) : String(v)));
+  function facts(entries) {
+    var list = el('dl', 'facts');
+    Object.entries(entries).forEach(function ([key, value]) {
+      if (value == null) return;
+      var text = typeof value === 'object' ? JSON.stringify(value) : String(value);
+      list.append(el('dt', '', words(key)), el('dd', '', text));
     });
+    return list;
+  }
+
+  function metric(list, label, value, cls) {
+    if (value == null) return;
+    var cell = el('div', cls);
+    cell.append(el('dt', '', label), el('dd', '', value));
+    list.append(cell);
+  }
+
+  function warn(text, failed) {
+    var row = el('div', failed ? 'notice bad' : 'notice', text);
+    row.prepend(icon('alert'));
+    $('warnings').hidden = false;
+    $('warnings').append(row);
+  }
+
+  function renderSummary(sc) {
+    var s = sc.summary || {}, model = sc.viewer.kind === 'model';
+    var review = sc.request_id || s.request_id || s.state || sc.checks;
+    var metrics = el('dl', 'metrics');
+    var extra = Object.assign({}, s);
+    if (model) {
+      heading('file', sc.name ? sc.name + '.stl' : 'Model preview', 'CAD model');
+      var warnings = Array.isArray(sc.warnings) ? sc.warnings : [];
+      warnings.forEach(function (message) { warn(message); });
+      var valid = s.valid === 'yes' && s.watertight === 'yes';
+      if (warnings.length || s.warnings > 0 || s.valid === 'no' || s.watertight === 'no') {
+        status('Check model', 'accent', 'alert');
+      } else if (valid) status('Watertight', 'good', 'tick');
+      if (s.size) metric(metrics, 'Dimensions', s.size.replace(/ x /g, ' \u00d7 '), 'wide');
+      if (s.volume) metric(metrics, 'Volume', s.volume.replace('cm3', 'cm\u00b3'));
+      if (s.solid_mass_pla) metric(metrics, 'Max. solid PLA', s.solid_mass_pla.replace(' (upper bound)', ''));
+      delete extra.size;
+      delete extra.volume;
+      delete extra.solid_mass_pla;
+      if (extra.triangles) extra.triangles = extra.triangles.toLocaleString();
+    } else if (review) {
+      heading('stack', sc.title || s.file || 'Print request', 'Print review');
+      status(words(s.state || sc.state || 'awaiting_review'), 'accent', 'clock');
+      metric(metrics, 'Est. time', s.print_time);
+      if (s.weight_g != null) metric(metrics, 'Weight', s.weight_g + ' g');
+      metric(metrics, 'Material', s.material);
+      if (s.layer_height_mm != null) metric(metrics, 'Layer height', s.layer_height_mm + ' mm');
+      delete extra.print_time;
+      delete extra.weight_g;
+      delete extra.material;
+      delete extra.layer_height_mm;
+      delete extra.state;
+    } else {
+      heading('stack', s.file || 'Toolpaths', 'Slice preview');
+      metric(metrics, 'Material', s.material);
+      if (s.quality) metric(metrics, 'Quality', words(s.quality));
+      if (s.supports != null) metric(metrics, 'Supports', words(s.supports));
+      delete extra.file;
+      delete extra.material;
+      delete extra.quality;
+      delete extra.supports;
+    }
+    ui.summary.replaceChildren();
+    if (metrics.childElementCount) ui.summary.append(metrics);
+    if (Object.keys(extra).length || sc.settings) {
+      var detail = disclosure(model ? 'Mesh details' : (s.printer || 'Slice details'), model ? 'mesh' : 'printer');
+      detail.append(facts(extra));
+      if (sc.settings) detail.append(facts(sc.settings));
+      ui.summary.append(detail);
+    }
+    ui.summary.hidden = !ui.summary.childElementCount;
   }
 
   function renderChecks(list) {
-    ui.checks.textContent = '';
-    var arr = Array.isArray(list) ? list : [];
-    ui.checks.hidden = !arr.length;
-    // Failures in full; passes as one line, since a person only needs to read what went wrong.
-    var passed = arr.filter(function (c) { return c.ok; });
-    if (passed.length) {
-      var ok = el('div', 'check');
-      ok.appendChild(el('span', 'dot ok'));
-      ok.appendChild(el('span', 'state', 'pass'));
-      ok.appendChild(el('span', '', passed.length + ' of ' + arr.length + ' checks'));
-      ok.appendChild(el('span', 'detail mono', passed.map(function (c) { return c.name; }).join(', ')));
-      ok.title = passed.map(function (c) { return c.name + ': ' + c.detail; }).join('\n');
-      ui.checks.appendChild(ok);
-    }
-    arr.filter(function (c) { return !c.ok; }).forEach(function (c) {
-      var row = el('div', 'check');
-      row.appendChild(el('span', c.ok ? 'dot ok' : 'dot'));
-      row.appendChild(el('span', 'state', c.ok ? 'pass' : 'fail'));
-      row.appendChild(el('span', '', String(c.name)));
-      if (c.detail != null && c.detail !== '') row.appendChild(el('span', 'detail mono', String(c.detail)));
-      ui.checks.appendChild(row);
+    if (!Array.isArray(list) || !list.length) return;
+    var failures = list.filter(function (c) { return !c.ok; });
+    var count = list.length - failures.length;
+    var detail = disclosure(count + ' of ' + list.length + ' safety checks passed',
+      failures.length ? 'alert' : 'tick', failures.length ? 'bad' : 'good');
+    var rows = el('div', 'checks');
+    failures.forEach(function (c) {
+      warn('Failed: ' + words(c.name) + (c.detail ? ' \u2014 ' + c.detail : ''), true);
     });
+    list.forEach(function (c) {
+      var row = el('div', 'check ' + (c.ok ? 'good' : 'bad'));
+      row.append(icon(c.ok ? 'tick' : 'alert'), el('strong', '', words(c.name)), el('span', '', c.detail));
+      rows.append(row);
+    });
+    detail.append(rows);
+    ui.checks.replaceChildren(detail);
+    ui.checks.hidden = false;
+  }
+
+  // ---------- camera and layer controls ----------
+  iconButton($('wire'), 'mesh', 'Wireframe');
+  iconButton($('floor'), 'grid', 'Show grid');
+  iconButton($('out'), 'minus', 'Zoom out');
+  iconButton($('reset'), 'fit', 'Fit to view');
+  iconButton($('in'), 'plus', 'Zoom in');
+  iconButton(ui.prev, 'left', 'Previous layer');
+  iconButton(ui.next, 'right', 'Next layer');
+  $('wire').onclick = function () {
+    toggle(this);
+    renderer.shadowMap.enabled = sun.castShadow = !pressed(this);
+    renderer.shadowMap.needsUpdate = true;
+    content.children.forEach(function (o) { o.material.wireframe = pressed($('wire')); });
+    invalidate();
+  };
+  $('floor').onclick = function () {
+    toggle(this);
+    if (ground) ground.visible = pressed(this);
+    invalidate();
+  };
+  function selectAngle(angle) {
+    for (var b of $('angles').children) b.setAttribute('aria-pressed', b.dataset.angle === angle);
+  }
+  for (var b of $('angles').children) {
+    b.onclick = function () {
+      selectAngle(this.dataset.angle);
+      load.userMoved = false;
+      load.angle = this.dataset.angle;
+      frame(load.box);
+    };
+  }
+  $('reset').onclick = function () {
+    load.userMoved = false;
+    load.angle = 'iso';
+    selectAngle('iso');
+    frame(load.box);
+  };
+  function zoom(factor) {
+    load.userMoved = true;
+    camera.position.sub(controls.target).multiplyScalar(factor).add(controls.target);
+    controls.update();
+  }
+  $('out').onclick = function () { zoom(1.25); };
+  $('in').onclick = function () { zoom(0.8); };
+
+  Object.entries(TYPE_COLOR).forEach(function ([type, color]) {
+    var path = button(words(type), false, function () {
+      toggle(path);
+      updateVisibility();
+    });
+    path.setAttribute('aria-pressed', type !== 'travel');
+    path.style.setProperty('--sw', '#' + color.toString(16).padStart(6, '0'));
+    path.title = 'Show or hide ' + type + ' paths';
+    paths[type] = path;
+    $('legend').append(path);
+  });
+  $('solo').onclick = function () { toggle(this); updateVisibility(); };
+  $('showPaths').onclick = function () {
+    Object.values(paths).forEach(function (path) { path.setAttribute('aria-pressed', true); });
+    updateVisibility();
+    paths.wall.focus();
+  };
+  var playback = null;
+  function pause() {
+    clearInterval(playback);
+    playback = null;
+    iconButton($('play'), 'run', 'Play layers');
+  }
+  $('play').onclick = function () {
+    if (playback) return pause();
+    if (ui.slider.value === ui.slider.max) step(-currentLayer());
+    iconButton(this, 'pause', 'Pause layers');
+    playback = setInterval(function () {
+      step(1);
+      if (ui.slider.value === ui.slider.max) pause();
+    }, 120);
+  };
+  function step(d) {
+    ui.slider.value = String(currentLayer() + d);
+    updateVisibility();
+  }
+  ui.slider.addEventListener('input', function () { pause(); updateVisibility(); });
+  ui.prev.onclick = function () { pause(); step(-1); };
+  ui.next.onclick = function () { pause(); step(1); };
+  document.addEventListener('keydown', function (e) {
+    if (ui.viewWrap.hidden || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === '0') $('reset').click();
+    if (e.key === '+' || e.key === '=') zoom(0.8);
+    if (e.key === '-') zoom(1.25);
+    if (ui.controls.hidden || e.target === ui.slider) return;
+    var d = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
+    if (d) {
+      e.preventDefault();
+      pause();
+      step(d);
+    }
+  });
+
+  // ---------- read-only snapshots ----------
+  function meter(fraction) {
+    var track = el('div', 'meter');
+    var fill = el('span');
+    fill.style.width = Math.max(0, Math.min(100, 100 * fraction)) + '%';
+    track.append(fill);
+    track.setAttribute('aria-hidden', 'true');
+    return track;
+  }
+
+  function spoolRow(spool, loaded) {
+    var row = el('div', 'spool'), reel = el('span', 'reel');
+    var info = el('div'), amount = el('div', 'amount');
+    // Names are free text. Only use recognized CSS colours for the reel; always keep the actual label.
+    var color = spool.color.toLowerCase().replace(/\s/g, '');
+    var samples = { tangerine: '#fc7921', graphite: '#484d51', natural: '#ece3c7', charcoal: '#404348' };
+    reel.style.setProperty('--filament', /^(#[\da-f]{3,8}|[a-z]+)$/i.test(color) && CSS.supports('color', color)
+      ? color : Object.hasOwn(samples, color) ? samples[color] : 'var(--muted)');
+    info.append(el('strong', '', spool.color + ' ' + spool.material));
+    var note = [spool.brand, spool.diameter_mm + ' mm'];
+    if (!loaded) note.push(spool.loaded_in ? 'Loaded in ' + spool.loaded_in : 'On shelf');
+    info.append(el('div', 'muted', note.filter(Boolean).join(' \u00b7 ')));
+    amount.append(el('strong', '', Number(spool.remaining_g.toFixed(1)) + ' g'),
+      el('div', 'muted', 'of ' + spool.initial_g + ' g'));
+    row.append(reel, info, amount, meter(spool.remaining_g / spool.initial_g));
+    return row;
+  }
+
+  function showFilament(sc) {
+    var list = sc.spools || [], box = $('cards');
+    heading('spool', 'Filament stock', list.length === 1 ? '1 spool' : list.length + ' spools');
+    box.replaceChildren();
+    if (!list.length) box.append(empty('spool', 'No filament recorded', 'Tell your agent the material, colour and weight to add a spool.'));
+    list.forEach(function (s) { box.append(spoolRow(s)); });
+    if (list.length) box.append(el('p', 'footnote', 'Estimated remaining weight, updated after each print.'));
+    box.hidden = false;
+  }
+
+  function showDevices(sc) {
+    var devices = sc.devices || [sc], box = $('cards');
+    heading('printer', sc.devices ? 'Printers' : sc.name, 'Status snapshot');
+    box.replaceChildren();
+    if (!devices.length) box.append(empty('printer', 'No printers configured', 'Add a printer to the server configuration.'));
+    devices.forEach(function (device) {
+      var s = device.status || device;
+      var state = s.job_cancelled && s.state === 'finished' ? 'Stopped' : s.state || device.state || 'unknown';
+      if (sc.devices) box.append(deviceHead(device.name, state));
+      else status(words(state), state === 'error' ? 'bad' : ['printing', 'idle', 'finished'].includes(state) ? 'good' : '');
+      var info = el('div', 'device-info');
+      if (s.job_file || s.progress != null) {
+        var job = el('div', 'row');
+        job.append(el('strong', 'grow', s.job_file || 'Print progress'));
+        info.append(job);
+        if (s.progress != null) {
+          job.append(el('strong', '', Math.round(100 * s.progress) + '%'));
+          info.append(meter(s.progress));
+        }
+        var labels = [];
+        if (s.layer != null) labels.push('Layer ' + s.layer + (s.total_layers ? ' / ' + s.total_layers : ''));
+        if (s.remaining_s != null) labels.push(minutes(s.remaining_s) + ' left');
+        if (labels.length) info.append(el('p', 'muted', labels.join(' \u00b7 ')));
+      }
+      if (s.nozzle_c != null || s.bed_c != null) {
+        var temps = el('div', 'row temperatures');
+        for (var key of ['nozzle', 'bed']) {
+          var c = s[key + '_c'];
+          if (c != null) temps.append(el('span', '', words(key) + ' ' + Math.round(c) + ' \u00b0C'));
+        }
+        info.append(temps);
+      }
+      if (s.error || s.message) info.append(el('p', 'message accent', s.error || s.message));
+      if (info.childElementCount) box.append(info);
+      if (device.loaded_spool) box.append(spoolRow(device.loaded_spool, true));
+      else box.append(el('p', 'footnote', 'No loaded spool recorded.'));
+      var detail = disclosure('Printer details', 'sliders');
+      var v = device.build_volume_mm;
+      detail.append(facts({
+        'Printer ID': device.device_id, model: device.model, preset: device.preset_family,
+        'Build volume': v && [v.x, v.y, v.z].join(' \u00d7 ') + ' mm',
+        nozzle: device.nozzle_diameter_mm && device.nozzle_diameter_mm + ' mm',
+        materials: (device.materials || []).join(', ')
+      }));
+      box.append(detail);
+    });
+    box.hidden = false;
   }
 
   // ---------- the print queue card ----------
@@ -627,7 +1102,7 @@ body.full .view{flex:1;height:auto;min-height:200px}
   // used after a print ends, when the thread that made it has usually stopped.
   var QUEUE_URL = '__VIEWER_QUEUE_URL__';
   var QUEUE_TOKEN = '__VIEWER_QUEUE_TOKEN__';
-  var queue = { data: null, live: false, shown: '', notBefore: '', sending: false, dragged: null, timer: null };
+  var queue = {};
 
   function readJson(r) {
     return r.json().then(function (body) {
@@ -636,37 +1111,58 @@ body.full .view{flex:1;height:auto;min-height:200px}
     });
   }
 
-  function takeQueue(data) {
-    queue.data = data;
-    queue.live = true;
+  async function refreshQueue() {
+    if (ui.queue.hidden || !QUEUE_TOKEN || queue.reading || queue.sending || queue.dragged || document.hidden) return;
+    var q = queue, revision = q.revision;
+    q.reading = true;
+    try {
+      var r = await fetch(QUEUE_URL + '?' + new URLSearchParams({ token: QUEUE_TOKEN }));
+      var data = await readJson(r);
+      // Only an up-to-date read can enable actions. Never race an earlier poll against a write.
+      if (q !== queue || revision !== q.revision || q.dragged) return;
+      q.live = true;
+      q.data = data;
+      q.offline = '';
+    } catch (err) {
+      if (q !== queue || revision !== q.revision || q.dragged) return;
+      q.live = false;
+      q.selected = null;
+      q.offline = 'Queue unavailable. Open this card on the server computer or ask to see the queue again.';
+    } finally {
+      q.reading = false;
+    }
     renderQueue();
   }
 
-  function refreshQueue() {
-    if (!QUEUE_TOKEN || queue.sending || queue.dragged || document.hidden) return;
-    fetch(QUEUE_URL + '?' + new URLSearchParams({ token: QUEUE_TOKEN })).then(readJson).then(takeQueue, function () {
-      queue.live = false;
-      renderQueue();
-    });
-  }
-
-  function sendQueue(path, body) {
-    queue.sending = true;
+  async function sendQueue(path, body, message) {
+    if (!queue.live || queue.sending || ui.queue.hidden) return;
+    var q = queue;
+    q.revision++;
+    q.sending = true;
+    q.selected = null;
     showError('');
     renderQueue();
-    body.token = QUEUE_TOKEN;
-    fetch(QUEUE_URL + path, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body)
-    }).then(readJson).then(function (data) {
-      queue.sending = false;
-      queue.notBefore = '';
-      takeQueue(data);
-    }, function (err) {
-      queue.sending = false;
-      showError(err);
+    try {
+      var r = await fetch(QUEUE_URL + path, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ...body, token: QUEUE_TOKEN })
+      });
+      q.data = await readJson(r);
+      if (queue !== q) return;
+      q.sending = false;
+      renderQueue();
+      status(message, 'good', 'tick');
+      var revision = q.revision;
+      setTimeout(function () {
+        if (queue === q && revision === q.revision && q.live) status('Live', 'good', 'tick');
+      }, 3000);
+    } catch (err) {
+      if (queue !== q) return;
+      q.sending = q.live = false;
+      showError(err instanceof TypeError ? 'Could not confirm the change. Check the current queue before trying again.' : err);
       renderQueue();
       refreshQueue();
-    });
+    }
   }
 
   // The next time the clock shows `hh:mm`.
@@ -681,7 +1177,8 @@ body.full .view{flex:1;height:auto;min-height:200px}
 
   function when(date) {
     var time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    return date.toDateString() === new Date().toDateString() ? time : date.toLocaleDateString([], { weekday: 'short' }) + ' ' + time;
+    return (date.toDateString() === new Date().toDateString() ? 'Today' :
+      date.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })) + ', ' + time;
   }
 
   function minutes(s) {
@@ -689,11 +1186,22 @@ body.full .view{flex:1;height:auto;min-height:200px}
     return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min';
   }
 
-  function jobRow(job, detail) {
+  function jobRow(job, label) {
     var row = el('div', 'job'), what = el('div', 'what');
-    what.appendChild(el('span', 'title', job.title));
-    what.appendChild(el('span', 'muted', detail));
-    row.appendChild(what);
+    row.dataset.job = job.request_id;
+    if (label) what.append(el('div', 'eyebrow accent', label));
+    what.append(el('div', 'title', job.title));
+    var detail = [job.material];
+    if (job.weight_g != null) detail.push(Number(job.weight_g.toFixed(2)) + ' g');
+    if (job.time_s) detail.push(minutes(job.time_s) + ' est.');
+    what.append(el('div', 'muted', detail.filter(Boolean).join(' \u00b7 ')));
+    if (job.on_printer && job.printer_file) what.append(el('div', 'filename', 'On printer: ' + job.printer_file));
+    if (job.scheduled_for) {
+      var schedule = el('div', 'scheduled row', 'Automatic start \u00b7 ' + when(new Date(job.scheduled_for)));
+      schedule.prepend(icon('clock'));
+      what.append(schedule);
+    }
+    row.append(what);
     return row;
   }
 
@@ -712,20 +1220,23 @@ body.full .view{flex:1;height:auto;min-height:200px}
     if (from < 0 || to < 0 || from === to) return;
     order.splice(from, 1);
     order.splice(to, 0, id);
-    sendQueue('/reorder', { order: order });
+    sendQueue('/reorder', { order: order }, 'Order saved');
   }
 
   // Arrows and dragging, among the jobs of the same printer.
   function addMoves(row, job, peers) {
     var i = peers.indexOf(job), off = !queue.live || queue.sending;
     var move = el('div', 'move');
-    [['\u25B2', 'Move up', peers[i - 1]], ['\u25BC', 'Move down', peers[i + 1]]].forEach(function (d) {
-      var b = button(d[0], off || !d[2], function () { moveJob(job.request_id, d[2].request_id); });
-      b.title = d[1];
-      b.setAttribute('aria-label', d[1] + ': ' + job.title);
+    [['up', peers[i - 1]], ['down', peers[i + 1]]].forEach(function ([direction, peer]) {
+      var b = button('', off || !peer, function () {
+        queue.refocus = { id: job.request_id, direction };
+        moveJob(job.request_id, peer.request_id);
+      });
+      b.className = 'square ' + direction;
+      iconButton(b, direction, 'Move ' + direction + ': ' + job.title);
       move.appendChild(b);
     });
-    row.insertBefore(move, row.firstChild);
+    row.append(move);
     if (off) return;
     function accepts() {
       return queue.dragged && queue.dragged !== job.request_id &&
@@ -742,6 +1253,7 @@ body.full .view{flex:1;height:auto;min-height:200px}
     row.addEventListener('dragend', function () {
       queue.dragged = null;
       row.classList.remove('dragged');
+      ui.queue.querySelectorAll('.over').forEach(function (item) { item.classList.remove('over'); });
     });
     row.addEventListener('dragover', function (e) {
       if (!accepts()) return;
@@ -758,159 +1270,258 @@ body.full .view{flex:1;height:auto;min-height:200px}
     });
   }
 
+  // Keep a time and the person's confirmation local to the one job being reviewed.
+  function confirmation(job, ready, scheduled) {
+    var panel = el('div', 'confirm');
+    var timing = el('div', 'row'), group = el('div', 'group');
+    var now = button('Now', !ready, function () { select(false); });
+    var later = button('Later', false, function () { select(true); input.focus(); });
+    var input = el('input');
+    input.type = 'time';
+    input.setAttribute('aria-label', 'Do not print before');
+    var note = el('p', 'note'), actions = el('div', 'row');
+    var at = null;
+    var confirm = button('', true, function () {
+      if (queue.selected !== job.request_id || !panel.isConnected) return;
+      var body = { request_id: job.request_id, bed_clear: true, filament_loaded: true };
+      if (pressed(later)) {
+        // Use exactly the instant displayed. An expired selection must never roll over to tomorrow.
+        if (!at || at <= new Date()) {
+          confirm.disabled = true;
+          note.textContent = 'That time has passed. Choose a new start time.';
+          return;
+        }
+        body.not_before = at.toISOString();
+      } else if (!ready) return;
+      sendQueue('/start', body, body.not_before ? 'Start scheduled' : 'Print sent');
+    });
+    confirm.className = 'primary';
+    function select(defer) {
+      now.setAttribute('aria-pressed', !defer);
+      later.setAttribute('aria-pressed', defer);
+      input.hidden = !defer;
+      at = defer ? nextTime(input.value) : null;
+      var material = job.material || 'the correct filament';
+      note.textContent = 'Confirm the bed is clear and ' + material + ' is loaded.';
+      if (defer) note.textContent += ' The printer will start automatically. Keep the bed clear until then.';
+      confirm.textContent = !defer ? 'Bed clear, print now' : at ? 'Bed clear, schedule for ' + when(at) : 'Choose a time';
+      confirm.disabled = defer ? !at : !ready;
+    }
+    input.oninput = function () { select(true); };
+    select(!ready);
+    group.append(now, later);
+    timing.append(el('strong', '', 'Start'), group, input);
+    actions.append(confirm);
+    panel.append(timing, note);
+    if (scheduled) panel.append(el('p', 'accent', 'This replaces the scheduled start for ' + scheduled.title + '.'));
+    panel.append(actions);
+    panel.onkeydown = function (e) { if (e.key === 'Escape') selectJob(null); };
+    return panel;
+  }
+
+  function selectJob(id) {
+    var target = id || queue.selected;
+    queue.selected = id;
+    renderQueue();
+    var row = Array.from(ui.queue.querySelectorAll('.job')).find(function (r) { return r.dataset.job === target; });
+    if (row) row.querySelector(id ? '.confirm button:enabled' : '.action').focus({ preventScroll: true });
+  }
+
+  function deviceHead(name, state) {
+    var head = el('div', 'row device-head');
+    var tone = state === 'error' ? 'bad' : ['printing', 'idle'].includes(state) ? 'good' : '';
+    head.append(icon('printer'), el('strong', 'grow', name), el('span', 'badge ' + tone, words(state || 'unknown')));
+    return head;
+  }
+
+  function empty(symbol, title, note) {
+    var box = el('div', 'empty');
+    box.append(icon(symbol), el('h2', '', title), el('p', 'muted', note));
+    return box;
+  }
+
+  function renderPrinter(box, printer, data) {
+    var state = printer.state;
+    var here = function (j) { return j.device_id === printer.device_id; };
+    var active = (data.printing || []).filter(here);
+    var peers = data.queue.filter(here);
+    var waiting = (data.awaiting_review || []).filter(here);
+    var scheduled = peers.find(function (j) { return j.scheduled_for; });
+    var busy = active.length > 0 || ['preparing', 'printing', 'paused'].includes(state);
+    var ready = state === 'idle' || state === 'finished';
+    box.append(deviceHead(printer.name || printer.device_id, state));
+    active.forEach(function (job) {
+      var row = jobRow(job, 'In progress');
+      row.classList.add('active');
+      row.prepend(icon('stack'));
+      box.append(row);
+    });
+    peers.forEach(function (job, i) {
+      var row = jobRow(job);
+      row.prepend(el('span', 'pos', String(i + 1).padStart(2, '0')));
+      if (peers.length > 1 && QUEUE_TOKEN && !queue.selected) addMoves(row, job, peers);
+      var selected = queue.selected === job.request_id;
+      var action;
+      if (job.scheduled_for) {
+        action = button('Unschedule', !queue.live || queue.sending, function () {
+          sendQueue('/unschedule', { device_id: job.device_id }, 'Schedule removed');
+        });
+        action.title = 'Keep this job in the queue without starting it automatically';
+      } else if (!busy) {
+        action = button(selected ? 'Close' : ready ? 'Print\u2026' : 'Schedule\u2026', !queue.live || queue.sending,
+          function () { selectJob(selected ? null : job.request_id); });
+        action.setAttribute('aria-expanded', selected);
+        if (ready && !selected && i === 0) action.className = 'primary';
+      }
+      if (action && QUEUE_TOKEN) {
+        action.classList.add('action');
+        action.setAttribute('aria-label', action.textContent + ' ' + job.title);
+        row.append(action);
+      }
+      if (selected) {
+        row.classList.add('selected');
+        row.append(confirmation(job, ready, scheduled));
+      }
+      box.append(row);
+    });
+    if (busy && peers.length) box.append(el('p', 'footnote', 'After this print, clear the bed before starting the next job.'));
+    waiting.forEach(function (job) { box.append(jobRow(job, 'Awaiting review')); });
+    if (!active.length && !peers.length && !waiting.length) {
+      box.append(empty('stack', 'No queued prints', 'Approved jobs for this printer will appear here.'));
+    }
+  }
+
   function renderQueue() {
     var data = queue.data;
-    // A poll that changes nothing must not rebuild the card under the person's cursor.
-    var shown = JSON.stringify([Object.assign({}, data, { now: null }), queue.live, queue.sending, queue.notBefore]);
+    // A change to the queue closes an open confirmation; identical polls leave keyboard focus and time edits alone.
+    var snapshot = JSON.stringify({ ...data, now: null });
+    if (snapshot !== queue.snapshot) queue.selected = null;
+    queue.snapshot = snapshot;
+    var shown = JSON.stringify([snapshot, queue.live, queue.sending, queue.selected, queue.offline]);
     if (shown === queue.shown) return;
     queue.shown = shown;
     var box = ui.queue;
-    box.textContent = '';
-    if (!data || !data.queue) {
-      box.appendChild(el('div', 'muted', QUEUE_TOKEN ? 'Reading the queue from the server…' : 'This server cannot start prints.'));
+    box.replaceChildren();
+    heading('list', 'Print queue', data ? data.queue.length + ' queued' : 'Physical tools');
+    status(queue.sending ? 'Saving\u2026' : queue.live ? 'Live' : queue.offline || !QUEUE_TOKEN ? 'Read only' : 'Connecting\u2026',
+      queue.live ? 'good' : '', queue.live ? 'tick' : 'clock');
+    if (queue.offline) {
+      var note = el('div', 'notice');
+      note.append(icon('alert'), el('span', 'grow', queue.offline), button('Retry', false, refreshQueue));
+      box.append(note);
+    } else if (!QUEUE_TOKEN) {
+      box.append(el('div', 'footnote', 'This server shows a snapshot only. Print controls are unavailable.'));
+    }
+    if (!data) {
+      if (!queue.offline && QUEUE_TOKEN) box.append(el('div', 'progress', 'Reading the queue\u2026'));
+      else if (queue.receipt) box.append(el('p', 'footnote', queue.receipt));
       return;
     }
-    var states = {}, names = {}, activeDevs = {};
-    (data.printers || []).forEach(function (p) { states[p.device_id] = p.state; names[p.device_id] = p.name; });
-
-    (data.printing || []).forEach(function (job) {
-      activeDevs[job.device_id] = true;
-      box.appendChild(jobRow(job, 'printing on ' + (names[job.device_id] || job.device_id)));
+    var printers = new Map((data.printers || []).map(function (p) { return [p.device_id, p]; }));
+    var jobs = data.queue.concat(data.printing || [], data.awaiting_review || []);
+    jobs.forEach(function (job) {
+      if (!printers.has(job.device_id)) printers.set(job.device_id, { device_id: job.device_id });
     });
-
-    box.appendChild(el('h2', '', data.queue.length ? 'Queue' : 'Nothing is queued'));
-    var at = nextTime(queue.notBefore);
-    data.queue.forEach(function (job) {
-      var state = states[job.device_id];
-      var detail = [minutes(job.time_s), job.material];
-      if (job.on_printer) detail.push('on the printer as ' + job.printer_file);
-      if (job.scheduled_for) detail.push('starts ' + when(new Date(job.scheduled_for)));
-      var row = jobRow(job, detail.join(' · '));
-      var peers = data.queue.filter(function (j) { return j.device_id === job.device_id; });
-      if (peers.length > 1) addMoves(row, job, peers);
-      var inUse = !!activeDevs[job.device_id] || state === 'preparing' || state === 'printing' || state === 'paused';
-      var ready = state === 'idle' || state === 'finished';
-      var off = !queue.live || queue.sending || inUse || (!at && !ready);
-      if (job.scheduled_for) {
-        row.appendChild(button('Don’t start it', !queue.live || queue.sending, function () {
-          sendQueue('/unschedule', { device_id: job.device_id });
-        }));
-      } else {
-        row.appendChild(button(at ? 'Bed is clear, print at ' + when(at) : 'Bed is clear, print now', off, function () {
-          var body = { request_id: job.request_id, bed_clear: true, filament_loaded: true };
-          var time = nextTime(queue.notBefore);
-          if (time) body.not_before = time.toISOString();
-          sendQueue('/start', body);
-        }));
-      }
-      box.appendChild(row);
-    });
-
-    if (data.queue.length && queue.live) {
-      var later = el('div', 'row');
-      later.appendChild(el('span', 'muted', 'Not before (optional)'));
-      var input = el('input');
-      input.type = 'time';
-      input.value = queue.notBefore;
-      input.setAttribute('aria-label', 'Do not print before');
-      input.addEventListener('change', function () { queue.notBefore = input.value; renderQueue(); });
-      later.appendChild(input);
-      box.appendChild(later);
-      box.appendChild(el('div', 'muted', 'Pressing a print button says the bed is clear and that print’s filament is loaded.'));
+    if (!printers.size) box.append(empty('printer', 'No printers configured', 'Add a printer to see its queue.'));
+    printers.forEach(function (printer) { renderPrinter(box, printer, data); });
+    if (queue.request && !jobs.some(function (j) { return j.request_id === queue.request.request_id; })) {
+      box.append(jobRow(queue.request, words(queue.request.state)));
+      if (queue.request.reason) box.append(el('p', 'footnote', queue.request.reason));
     }
-    if (data.queue.length && !queue.live) {
-      box.appendChild(el('div', 'muted', 'The buttons work on the computer the server runs on.'));
+    if (queue.live && data.queue.length && !queue.selected) {
+      var canMove = box.querySelector('.move');
+      box.append(el('p', 'footnote', (canMove ? 'Drag jobs or use the arrows to reorder. ' : '') +
+        'Unscheduled jobs wait for you to start them.'));
     }
-    var waiting = data.awaiting_review || [];
-    if (waiting.length) {
-      box.appendChild(el('div', 'muted', 'Not queued yet: ' + waiting.map(function (j) { return j.title; }).join(', ')));
+    if (!queue.sending && queue.refocus) {
+      var { id, direction } = queue.refocus;
+      var row = Array.from(box.querySelectorAll('.job')).find(function (r) { return r.dataset.job === id; });
+      var target = row && (row.querySelector('.' + direction + ':enabled') || row.querySelector('.move button:enabled'));
+      if (target) target.focus({ preventScroll: true });
+      queue.refocus = null;
     }
   }
 
   function showQueue(result) {
-    loadGen++;
-    load = null;
-    showError('');
-    ui.summary.hidden = true;
-    ui.checks.hidden = true;
-    ui.controls.hidden = true;
-    ui.progress.hidden = true;
-    ui.viewWrap.hidden = true;
     ui.queue.hidden = false;
-    // What the tool saw, until the server answers.
-    queue.data = result.queue ? result : null;
-    queue.live = false;
-    queue.shown = '';
+    var receipt = result.scheduled_for ? 'Scheduled for ' + when(new Date(result.scheduled_for)) :
+      result.position ? 'Queued in position ' + result.position + '.' : result.state ? words(result.state) :
+      result.called_off ? 'Schedule removed. The job stays queued.' : 'No scheduled start.';
+    var terminal = result.request && ['done', 'failed', 'declined', 'cancelled', 'expired'].includes(result.request.state);
+    queue = { data: result.queue ? result : null, request: terminal ? result.request : null, receipt, revision: 0 };
     renderQueue();
-    refreshQueue();
-    if (!queue.timer) queue.timer = setInterval(refreshQueue, 10000);
-  }
-
-  // ---------- result handling ----------
-  function setModeUI(kind) {
-    ui.controls.hidden = kind !== 'gcode';
-  }
-
-  function showResult(p) {
-    loadGen++;
-    load = null;
-    if (queue.timer) { clearInterval(queue.timer); queue.timer = null; }
-    showError('');
-    ui.progress.hidden = true;
-    ui.queue.hidden = true;
-    ui.viewWrap.hidden = !!p.isError;
-    try {
-      if (p.isError) {
-        disposeContent();
-        showError(textOf(p));
-        return;
-      }
-      var sc = p.structuredContent || {};
-      renderSummary(sc.summary);
-      renderChecks(sc.checks);
-      var viewer = sc.viewer;
-      if (!viewer || (viewer.kind !== 'model' && viewer.kind !== 'gcode') || !viewer.data_tool) {
-        disposeContent();
-        showError('The tool result does not describe a viewer.');
-        return;
-      }
-      ensureScene();
-      disposeContent();
-      groundSpec = null;
-      if (ground) { scene.remove(ground); disposeTree(ground, false); ground = null; }
-      showTravel = ui.travel.checked;
-      ui.slider.value = '0';
-      ui.slider.max = '0';
-      setModeUI(viewer.kind);
-      load = {
-        gen: loadGen, viewer: viewer, queue: [0], seen: { 0: true }, inFlight: 0,
-        chunks: {}, layers: new Map(), layerCount: 0, bed: null, bbox: null,
-        box: new T.Box3(), grounded: false, framed: false, sliderSet: false
-      };
-      pump(load);
-    } catch (err) {
-      showError(err);
+    if (QUEUE_TOKEN) {
+      refreshQueue();
+      queue.timer = setInterval(refreshQueue, 10000);
     }
   }
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) {
+      pause();
+      if (!ui.queue.hidden && queue.live && !queue.sending) {
+        queue.live = false;
+        queue.selected = null;
+        renderQueue();
+      }
+    } else refreshQueue();
+  });
 
-  // ---------- controls ----------
-  function step(d) {
-    var v = currentLayer() + d;
-    ui.slider.value = String(Math.max(0, Math.min(Number(ui.slider.max), v)));
-    updateVisibility();
+  // ---------- result handling ----------
+  async function showResult(p) {
+    var gen = ++loadGen;
+    load = null;
+    pause();
+    clearInterval(queue.timer);
+    queue = {};
+    disposeContent();
+    showError('');
+    progress('');
+    status('');
+    $('warnings').replaceChildren();
+    for (var item of [document.querySelector('header'), ui.summary, ui.checks, ui.full, ui.viewWrap,
+                      ui.controls, ui.queue, $('noPaths'), $('warnings'), $('cards')]) item.hidden = true;
+    if (p.isError) {
+      heading('alert', 'Could not complete the request', 'Physical tools');
+      showError(textOf(p));
+      return;
+    }
+    var sc = p.structuredContent || {};
+    var viewer = sc.viewer || {};
+    if (viewer.kind === 'queue') return showQueue(sc);
+    if (viewer.kind === 'printer') return showDevices(sc);
+    if (viewer.kind === 'filament') return showFilament(sc);
+    if (!['model', 'gcode'].includes(viewer.kind) || !viewer.data_tool) {
+      showError('No preview is available for this result.');
+      return;
+    }
+    renderSummary(sc);
+    renderChecks(sc.checks);
+    progress('Preparing 3D preview\u2026');
+    try {
+      await loadRenderer();
+      if (gen !== loadGen) return;
+      ensureScene();
+      renderer.shadowMap.enabled = sun.castShadow = false;
+      sun.position.set(-3, 5, 3);
+      sun.target.position.set(0, 0, 0);
+      ui.full.hidden = !canExpand;
+      ui.viewWrap.hidden = false;
+      $('wire').hidden = viewer.kind !== 'model';
+      $('wire').setAttribute('aria-pressed', false);
+      $('solo').setAttribute('aria-pressed', false);
+      Object.keys(paths).forEach(function (type) { paths[type].setAttribute('aria-pressed', type !== 'travel'); });
+      ui.slider.value = ui.slider.max = '0';
+      selectAngle('iso');
+      resize();
+      load = { viewer, triangles: 0, angle: 'iso', box: new T.Box3() };
+      await loadPages(load);
+    } catch (err) {
+      if (gen !== loadGen) return;
+      ui.viewWrap.hidden = ui.full.hidden = ui.controls.hidden = true;
+      pause();
+      showError(err, function () { showResult(p); });
+    }
   }
-  ui.slider.addEventListener('input', updateVisibility);
-  ui.prev.addEventListener('click', function () { step(-1); });
-  ui.next.addEventListener('click', function () { step(1); });
-  ui.travel.addEventListener('change', function () {
-    showTravel = ui.travel.checked;
-    updateVisibility();
-  });
-  document.addEventListener('keydown', function (e) {
-    if (ui.controls.hidden) return;
-    if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { e.preventDefault(); step(1); }
-    else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { e.preventDefault(); step(-1); }
-  });
 
   // ---------- start ----------
   request('ui/initialize', {

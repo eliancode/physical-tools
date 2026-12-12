@@ -111,14 +111,20 @@ Decisions:
 
 ## The viewer
 
-`queue_status`, `queue_print`, `start_print` and `unschedule_print` show the same app as a queue card: what prints, the
-queue with a "bed is clear" button per print, and an optional "not before" time. The person reorders a printer's queue
-by dragging a print or with its arrows. It reads the live queue from the
-server every 10 s, so it only works on the machine the server runs on; elsewhere it shows what the tool saw.
+`list_devices`, `printer_status` and `list_filament` show read-only snapshots. They use the tool result, not a live
+connection. Ask for another reading to refresh them.
+
+`queue_status`, `queue_print`, `start_print` and `unschedule_print` show the live queue grouped by printer.
+Drag a print or use its arrows to change its position. **Print...** opens the timing and confirmation controls
+for one job. Choose **Now** or **Later**, check the displayed time, clear the bed and check the filament. Only
+the final **Bed clear** button starts or schedules the job. **Unschedule** keeps the job queued.
+The card reads the server every 10 s on the server computer; elsewhere it shows the tool result read-only.
 
 `cad_build`, `slice_model` and `file_print_request` carry `_meta.ui.resourceUri = ui://physical/viewer`. The harness
-renders `server/apps/viewer.html` (three.js, loaded from a CDN) in a sandboxed frame under the tool call: summary, checks,
-an orbitable model, and a layer slider for G-code. It pages geometry through the
+renders `server/apps/viewer.html` in a sandboxed frame under the tool call. Drag to orbit, right-drag to pan,
+scroll or pinch to zoom, and press `0` to fit the part. For G-code, the slider and arrow keys use one-based
+layer numbers. Play the stack, isolate one layer, or toggle paths in the legend. Expand the safety checks for
+the measurements behind each result. The viewer loads three.js from a CDN and pages geometry through the
 app-only `preview_data` tool, and from `GET /viewer/data` on this server when the thread that made the view has stopped
 (T3 Code then refuses tool calls; this fallback needs a browser on the same machine); tool results are compact (pages of about 175 KB, not the whole file).
 

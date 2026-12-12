@@ -45,7 +45,7 @@ pub struct ToolDeps {
     pub feedback_file: PathBuf,
 }
 
-/// The MCP App that shows a model or G-code under a tool call (`apps/viewer.html`).
+/// The MCP App for previews, the queue, printers and filament (`apps/viewer.html`).
 pub(crate) const VIEWER_URI: &str = "ui://physical/viewer";
 
 /// The `viewer` field of a result: which blob the viewer shows, and how to fetch its data. `kind` is `model` or
@@ -237,7 +237,14 @@ mod tests {
     #[test]
     fn the_viewer_tools_point_at_the_viewer() {
         let r = Fixture::new().registry();
-        for name in ["cad_build", "slice_model", "file_print_request"] {
+        for name in [
+            "cad_build",
+            "slice_model",
+            "file_print_request",
+            "list_devices",
+            "printer_status",
+            "list_filament",
+        ] {
             assert_eq!(
                 r.get(name).unwrap().meta(),
                 Some(serde_json::json!({"ui": {"resourceUri": "ui://physical/viewer"}})),
@@ -252,7 +259,7 @@ mod tests {
         ] {
             assert!(r.get(name).unwrap().meta().is_some(), "{name}");
         }
-        assert!(r.get("list_devices").unwrap().meta().is_none());
+        assert!(r.get("printer_snapshot").unwrap().meta().is_none());
     }
 
     #[tokio::test]
@@ -266,14 +273,21 @@ mod tests {
                 .and_then(|t| t.get("_meta"))
                 .cloned()
         };
-        for name in ["cad_build", "slice_model", "file_print_request"] {
+        for name in [
+            "cad_build",
+            "slice_model",
+            "file_print_request",
+            "list_devices",
+            "printer_status",
+            "list_filament",
+        ] {
             assert_eq!(
                 meta_of(name).unwrap()["ui"]["resourceUri"],
                 "ui://physical/viewer",
                 "{name}"
             );
         }
-        assert!(meta_of("list_devices").is_none());
+        assert!(meta_of("printer_snapshot").is_none());
     }
 
     /// Reading, designing, slicing, filing and filament work never approves, cancels, reorders or starts anything
