@@ -3,6 +3,7 @@
 Run with `uv run --with playwright python apps/test_viewer.py` and Chromium.
 """
 
+import base64
 import json
 import shutil
 import unittest
@@ -11,9 +12,11 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
+APP = Path(__file__).parent
 HTML = (
-    (Path(__file__).parent / "viewer.html")
+    (APP / "viewer.html")
     .read_text()
+    .replace("__GEIST_WOFF2__", base64.b64encode((APP / "fonts/geist-latin.woff2").read_bytes()).decode())
     .replace("__VIEWER_QUEUE_URL__", "https://mock.invalid/queue")
     .replace("__VIEWER_QUEUE_TOKEN__", "fixture")
 )

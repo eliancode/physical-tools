@@ -8,6 +8,8 @@
 use super::parse_input;
 use crate::{McpResource, Tool, ToolContext, ToolError};
 use async_trait::async_trait;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use physical_gcode::preview;
 use physical_store::BlobStore;
 use physical_types::permissions::Capability;
@@ -23,6 +25,8 @@ const CACHE_FILES: usize = 4;
 /// server, `http://host:port`); its CSP must declare both. `card_token` lets the queue card read the queue and start
 /// prints (see [`crate::card_router`]); empty means the card only shows what the tool result said.
 pub fn viewer_resource(server_url: &str, card_token: &str) -> McpResource {
+    // Keep the typeface and its licence in the app, including for offline queue and status cards.
+    let geist = STANDARD.encode(include_bytes!("../../../../apps/fonts/geist-latin.woff2"));
     McpResource {
         uri: super::VIEWER_URI.to_string(),
         name: "Physical tools workbench".to_string(),
@@ -33,7 +37,12 @@ pub fn viewer_resource(server_url: &str, card_token: &str) -> McpResource {
                 "__VIEWER_QUEUE_URL__",
                 &format!("{server_url}/viewer/queue"),
             )
-            .replace("__VIEWER_QUEUE_TOKEN__", card_token),
+            .replace("__VIEWER_QUEUE_TOKEN__", card_token)
+            .replace(
+                "__GEIST_LICENSE__",
+                include_str!("../../../../apps/fonts/Geist-OFL.txt"),
+            )
+            .replace("__GEIST_WOFF2__", &geist),
         meta: Some(json!({
             "ui": {
                 "csp": {"resourceDomains": ["https://cdn.jsdelivr.net"], "connectDomains": [server_url]},

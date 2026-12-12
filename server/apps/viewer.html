@@ -8,6 +8,14 @@
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
 </script>
 <style>
+/* Geist Latin, @fontsource-variable/geist 5.3.1
+__GEIST_LICENSE__ */
+@font-face{
+  font-family:Geist;
+  src:url("data:font/woff2;base64,__GEIST_WOFF2__") format("woff2");
+  font-weight:100 900;
+  font-display:swap;
+}
 :root{
   color-scheme:light dark;
   --paper:var(--color-background-primary,light-dark(#fffefa,#1c1e21));
@@ -21,34 +29,33 @@
   --good:var(--color-text-success,light-dark(#147052,#73d8af));
   --bad:var(--color-text-danger,light-dark(#b12f23,#ff958c));
   --shadow:0 1px 2px #16170c0b,0 3px 10px #16170c09;
-  --mono:var(--font-mono,"iA Writer Mono S","SFMono-Regular",Consolas,monospace);
   --pad:clamp(12px,3vw,22px);
 }
 :root[data-theme="light"]{color-scheme:light}
 :root[data-theme="dark"]{color-scheme:dark}
 *{box-sizing:border-box}
 [hidden]{display:none !important}
-body{margin:0;background:var(--paper);color:var(--ink);font:13px/1.45 var(--font-sans,"Adwaita Sans","Avenir Next","Segoe UI",sans-serif);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+body{margin:0;background:var(--paper);color:var(--ink);font:13px/1.45 Geist,var(--font-sans,"Adwaita Sans","Avenir Next",sans-serif);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 h1,h2,p,dl,dd{margin:0}
-h1{font-size:17px;line-height:1.3;letter-spacing:-.025em}
+h1,h2,strong{font-weight:600}
+h1{font-size:18px;line-height:1.3;letter-spacing:-.03em}
 h2{font-size:14px}
-.mono,dd{font-family:var(--mono);font-size:12px}
+dd{font-size:13px}
 .muted,dt{font-size:12px;color:var(--muted)}
-.eyebrow{color:var(--muted);font:600 10px/1.5 var(--mono);letter-spacing:.1em;text-transform:uppercase}
-.icon{width:17px;height:17px;flex:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;fill:none}
+.eyebrow{color:var(--muted);font-size:12px;font-weight:500;line-height:1.5}
+.icon{width:17px;height:17px;flex:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;fill:none}
 .row,header,button,summary,.badge,.group{display:flex;gap:8px;align-items:center}
 .row{flex-wrap:wrap}
 .grow{flex:1;min-width:0}
 header{gap:12px;padding:14px var(--pad);flex-wrap:wrap}
 header .grow{flex-basis:110px}
-.mark{background:var(--tint);color:var(--accent);border-radius:10px;padding:8px;display:flex}
-.mark .icon{width:23px;height:23px}
-.badge{gap:5px;font-size:12px;font-weight:600;color:var(--muted);background:color-mix(in srgb,currentColor 9%,transparent);border-radius:6px;padding:4px 8px}
+.mark{width:34px;height:34px;flex:none;fill:var(--accent-fill)}
+.badge{gap:5px;font-size:12px;font-weight:525;color:var(--muted);background:color-mix(in srgb,currentColor 9%,transparent);border-radius:6px;padding:4px 8px}
 .badge .icon{width:14px;height:14px}
 .good{color:var(--good)}
 .bad{color:var(--bad)}
 .accent{color:var(--accent)}
-button,input[type=time]{min-height:34px;justify-content:center;gap:6px;font:inherit;font-size:12px;font-weight:600;color:inherit;background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:6px 11px;cursor:pointer;transition:background .14s,color .14s}
+button,input[type=time]{min-height:34px;justify-content:center;gap:6px;font:inherit;font-size:12.5px;font-weight:525;color:inherit;background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:6px 11px;cursor:pointer;transition:background .14s,color .14s}
 button.square{padding:0;width:34px;flex:none}
 button:disabled{opacity:.4;cursor:default}
 button:enabled:hover,summary:hover{background:var(--panel);color:var(--accent)}
@@ -68,7 +75,7 @@ button[aria-pressed=true],button[aria-pressed=true]:enabled:hover{background:var
 .dock>*{pointer-events:auto}
 .top{top:12px}
 .bottom{bottom:10px}
-.axes{width:64px;height:64px;font:600 11px var(--mono);pointer-events:none}
+.axes{width:64px;height:64px;font-size:11px;font-weight:600;pointer-events:none}
 .hint{position:absolute;bottom:7px;left:50%;transform:translateX(-50%);pointer-events:none;font-size:11px;color:var(--muted);white-space:nowrap;background:color-mix(in srgb,var(--paper) 78%,transparent);border-radius:6px;padding:4px 8px}
 .no-paths{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:max-content;max-width:95%;font-size:12px;justify-content:center;padding:8px 10px 8px 14px;border:1px solid var(--line);background:var(--paper);box-shadow:var(--shadow);border-radius:10px}
 .progress,.notice{display:flex;align-items:center;gap:10px;padding:12px var(--pad);font-size:12px;background:var(--panel)}
@@ -82,11 +89,9 @@ button[aria-pressed=true],button[aria-pressed=true]:enabled:hover{background:var
 .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(124px,50%),1fr));row-gap:14px;padding:15px 0}
 .metrics>div{padding:0 var(--pad);border-left:1px solid var(--line)}
 .metrics>div:first-child{border:0}
-.metrics dd{font:600 14px/1.5 var(--mono);letter-spacing:-.04em;margin-top:3px}
-.metrics dt{display:flex;align-items:center;gap:6px}
-.metrics dt .icon{width:15px;height:15px}
-.details{border-top:1px solid var(--line);font-size:12px}
-summary{cursor:pointer;list-style:none;font-weight:600;padding:11px var(--pad)}
+.metrics dd{font-size:16px;font-weight:550;letter-spacing:-.025em;margin-top:3px}
+.details{border-top:1px solid var(--line);font-size:12.5px}
+summary{cursor:pointer;list-style:none;font-weight:525;padding:11px var(--pad)}
 summary::-webkit-details-marker{display:none}
 summary:after{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:-3px 3px 0 auto}
 details[open]>summary:after{transform:rotate(225deg);margin-top:3px}
@@ -120,10 +125,10 @@ details[open]>summary:after{transform:rotate(225deg);margin-top:3px}
 .empty p{margin-top:4px}
 .job{position:relative;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 .job .what{flex:1;min-width:110px}
-.job .title,.spool strong{font-size:14px;font-weight:650;letter-spacing:-.01em}
+.job .title,.spool strong{font-size:14px;font-weight:575;letter-spacing:-.015em}
 .job .muted,.spool .muted{margin-top:2px}
-.job .pos{font:600 12px var(--mono);min-width:22px;color:var(--muted)}
-.job .filename{font:11px/1.6 var(--mono);color:var(--muted);margin-top:4px}
+.job .pos{font-size:12px;font-weight:525;min-width:22px;color:var(--muted)}
+.job .filename{font-size:12px;color:var(--muted);margin-top:4px}
 .job.active,.job.selected{background:var(--tint);box-shadow:inset 3px 0 var(--accent-fill)}
 .job .action{min-width:82px}
 .job.movable{cursor:grab}
@@ -155,7 +160,7 @@ body.full .view{position:absolute;inset:0}
   .hint{display:none}
   .metrics{grid-template-columns:repeat(2,1fr)}
   .metrics>div:nth-child(odd){border:0}
-  .metrics dd{font-size:13px}
+  .metrics dd{font-size:14px}
   .metrics .wide{grid-column:1/-1}
   .metrics .wide+div{border:0}
   header{gap:8px}
@@ -179,7 +184,8 @@ body.full .view{position:absolute;inset:0}
   header .badge{grid-column:2;justify-self:start}
   header:has(#full[hidden]) .badge{grid-column:3;grid-row:1;max-width:110px}
   header #full{grid-column:3;grid-row:1}
-  .mark{padding:6px}
+  .mark{width:29px;height:29px}
+  h1{font-size:16px}
   .legend{gap:0;justify-content:space-between}
   .legend button{gap:4px;padding-inline:2px;font-size:11px}
   .legend button:before{width:8px;height:8px}
@@ -192,15 +198,14 @@ body.full .view{position:absolute;inset:0}
 <body>
 <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
-    <path id="cube" d="M12 2 22 7.5v9L12 22 2 16.5v-9L12 2Zm0 20v-9.5L2 7.5m10 5 10-5M7 5l10 5"/>
     <path id="stack" d="m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5"/>
     <path id="tick" d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0Zm-13 0 3 3 5-6"/>
     <path id="alert" d="M11 4q1-2 2 0l9 15q1 2-1 2H3q-2 0-1-2L11 4Zm1 5v5m0 3v.3"/>
     <path id="clock" d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0Zm-9-5v5l3 2"/>
     <path id="expand" d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/>
     <path id="collapse" d="M9 4v5H4m16 0h-5V4M4 15h5v5m6 0v-5h5"/>
-    <path id="grid" d="M3 3h18v18H3zM3 9h18M3 15h18M9 3v18m6-18v18"/>
-    <path id="mesh" d="m3 19 8-16 10 14L3 19Zm8-16 3 16M6 13l12-1"/>
+    <path id="grid" d="m12 4 10 8-10 8-10-8zM7 8l10 8M17 8 7 16"/>
+    <path id="mesh" d="m12 2 9 5v10l-9 5-9-5V7zM3 17l9-15 9 15z"/>
     <path id="fit" d="M4 10V5h5m6 0h5v5m0 4v5h-5m-6 0H4v-5m5-2a3 3 0 1 1 6 0 3 3 0 1 1-6 0"/>
     <path id="minus" d="M5 12h14"/>
     <path id="plus" d="M5 12h14m-7-7v14"/>
@@ -210,18 +215,18 @@ body.full .view{position:absolute;inset:0}
     <path id="down" d="m6 9 6 6 6-6"/>
     <path id="run" d="m6 4 13 8-13 8z" fill="currentColor"/>
     <path id="pause" d="M8 5v14m8-14v14" stroke-width="4"/>
-    <path id="ruler" d="M2 7h20v10H2zM6 7v5m4-5v3m4-3v5m4-5v3"/>
-    <path id="scale" d="M10 8a3 3 0 1 1 4 0M6 8h12l3 12H3z"/>
     <path id="sliders" d="M4 7h4m4 0h8M4 17h8m4 0h4M8 4h4v6H8zm4 10h4v6h-4z"/>
     <path id="printer" d="M3 20V4h18v16H3Zm0-4h18M8 4v5h8V4m-6 5 2 3 2-3m-5 11v1m6-1v1"/>
     <path id="spool" d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0Zm-6 0a3 3 0 1 1-6 0 3 3 0 1 1 6 0Zm2 9h5"/>
-    <path id="refresh" d="M20 10a8 8 0 1 0-1 6m1-12v6h-6"/>
-    <path id="list" d="M9 6h12M9 12h12M9 18h12M3 6h1m-1 6h1m-1 6h1"/>
   </defs>
 </svg>
 <main id="app">
   <header hidden>
-    <div class="mark" id="mark"></div>
+    <svg class="mark" viewBox="0 0 36 36" aria-hidden="true">
+      <path fill-rule="evenodd" d="M16 2q2-1 4 0l14 7q2 1 0 2l-14 7q-2 1-4 0L2 11q-2-1 0-2Zm-4 8a6 3 0 1 0 12 0 6 3 0 1 0-12 0"/>
+      <path d="M1 14l15 7q2 1 4 0l15-7v4q0 1-1 1.5l-14 7q-2 1-4 0l-14-7Q1 19 1 18Z" opacity=".78"/>
+      <path d="M1 22l15 7q2 1 4 0l15-7v4q0 1-1 1.5l-14 7q-2 1-4 0l-14-7Q1 27 1 26Z" opacity=".54"/>
+    </svg>
     <div class="grow"><div class="eyebrow" id="eyebrow"></div><h1 id="title"></h1></div>
     <span id="status" role="status" hidden></span>
     <button id="full" class="square" hidden></button>
@@ -252,7 +257,7 @@ body.full .view{position:absolute;inset:0}
   </section>
   <section id="controls" class="controls" aria-label="Toolpaths" hidden>
     <div class="row">
-      <strong id="layerLabel" class="mono"></strong><span id="zLabel" class="muted mono"></span>
+      <strong id="layerLabel"></strong><span id="zLabel" class="muted"></span>
       <button id="solo" aria-pressed="false">Single layer</button>
     </div>
     <div class="row scrub">
@@ -312,9 +317,8 @@ body.full .view{position:absolute;inset:0}
     return String(s).replace(/_/g, ' ').replace(/^./, function (c) { return c.toUpperCase(); });
   }
 
-  function heading(mark, section, title) {
+  function heading(section, title) {
     document.querySelector('header').hidden = false;
-    $('mark').replaceChildren(icon(mark));
     $('eyebrow').textContent = section;
     $('title').textContent = title;
   }
@@ -821,12 +825,10 @@ body.full .view{position:absolute;inset:0}
     return list;
   }
 
-  function metric(list, symbol, label, value, cls) {
+  function metric(list, label, value, cls) {
     if (value == null) return;
     var cell = el('div', cls);
-    var name = el('dt', '', label);
-    name.prepend(icon(symbol));
-    cell.append(name, el('dd', '', value));
+    cell.append(el('dt', '', label), el('dd', '', value));
     list.append(cell);
   }
 
@@ -843,37 +845,37 @@ body.full .view{position:absolute;inset:0}
     var metrics = el('dl', 'metrics');
     var extra = Object.assign({}, s);
     if (model) {
-      heading('cube', 'CAD model', sc.name ? sc.name + '.stl' : 'Model preview');
+      heading('CAD model', sc.name ? sc.name + '.stl' : 'Model preview');
       var warnings = Array.isArray(sc.warnings) ? sc.warnings : [];
       warnings.forEach(function (message) { warn(message); });
       var valid = s.valid === 'yes' && s.watertight === 'yes';
       if (warnings.length || s.warnings > 0 || s.valid === 'no' || s.watertight === 'no') {
         status('Check model', 'accent', 'alert');
       } else if (valid) status('Watertight', 'good', 'tick');
-      if (s.size) metric(metrics, 'ruler', 'Dimensions', s.size.replace(/ x /g, ' \u00d7 '), 'wide');
-      if (s.volume) metric(metrics, 'cube', 'Volume', s.volume.replace('cm3', 'cm\u00b3'));
-      if (s.solid_mass_pla) metric(metrics, 'scale', 'Max. solid PLA', s.solid_mass_pla.replace(' (upper bound)', ''));
+      if (s.size) metric(metrics, 'Dimensions', s.size.replace(/ x /g, ' \u00d7 '), 'wide');
+      if (s.volume) metric(metrics, 'Volume', s.volume.replace('cm3', 'cm\u00b3'));
+      if (s.solid_mass_pla) metric(metrics, 'Max. solid PLA', s.solid_mass_pla.replace(' (upper bound)', ''));
       delete extra.size;
       delete extra.volume;
       delete extra.solid_mass_pla;
       if (extra.triangles) extra.triangles = extra.triangles.toLocaleString();
     } else if (review) {
-      heading('stack', 'Print review', sc.title || s.file || 'Print request');
+      heading('Print review', sc.title || s.file || 'Print request');
       status(words(s.state || sc.state || 'awaiting_review'), 'accent', 'clock');
-      metric(metrics, 'clock', 'Est. time', s.print_time);
-      if (s.weight_g != null) metric(metrics, 'scale', 'Weight', s.weight_g + ' g');
-      metric(metrics, 'spool', 'Material', s.material);
-      if (s.layer_height_mm != null) metric(metrics, 'stack', 'Layer height', s.layer_height_mm + ' mm');
+      metric(metrics, 'Est. time', s.print_time);
+      if (s.weight_g != null) metric(metrics, 'Weight', s.weight_g + ' g');
+      metric(metrics, 'Material', s.material);
+      if (s.layer_height_mm != null) metric(metrics, 'Layer height', s.layer_height_mm + ' mm');
       delete extra.print_time;
       delete extra.weight_g;
       delete extra.material;
       delete extra.layer_height_mm;
       delete extra.state;
     } else {
-      heading('stack', 'Slice preview', s.file || 'Toolpaths');
-      metric(metrics, 'spool', 'Material', s.material);
-      if (s.quality) metric(metrics, 'sliders', 'Quality', words(s.quality));
-      if (s.supports != null) metric(metrics, 'stack', 'Supports', words(s.supports));
+      heading('Slice preview', s.file || 'Toolpaths');
+      metric(metrics, 'Material', s.material);
+      if (s.quality) metric(metrics, 'Quality', words(s.quality));
+      if (s.supports != null) metric(metrics, 'Supports', words(s.supports));
       delete extra.file;
       delete extra.material;
       delete extra.quality;
@@ -1030,7 +1032,7 @@ body.full .view{position:absolute;inset:0}
     var note = [spool.brand, spool.diameter_mm + ' mm'];
     if (!loaded) note.push(spool.loaded_in ? 'Loaded in ' + spool.loaded_in : 'On shelf');
     info.append(el('div', 'muted', note.filter(Boolean).join(' \u00b7 ')));
-    amount.append(el('strong', 'mono', Number(spool.remaining_g.toFixed(1)) + ' g'),
+    amount.append(el('strong', '', Number(spool.remaining_g.toFixed(1)) + ' g'),
       el('div', 'muted', 'of ' + spool.initial_g + ' g'));
     row.append(reel, info, amount, meter(spool.remaining_g / spool.initial_g));
     return row;
@@ -1038,7 +1040,7 @@ body.full .view{position:absolute;inset:0}
 
   function showFilament(sc) {
     var list = sc.spools || [], box = $('cards');
-    heading('spool', 'Filament stock', list.length === 1 ? '1 spool' : list.length + ' spools');
+    heading('Filament stock', list.length === 1 ? '1 spool' : list.length + ' spools');
     box.replaceChildren();
     if (!list.length) box.append(empty('spool', 'No filament recorded', 'Tell your agent the material, colour and weight to add a spool.'));
     list.forEach(function (s) { box.append(spoolRow(s)); });
@@ -1048,7 +1050,7 @@ body.full .view{position:absolute;inset:0}
 
   function showDevices(sc) {
     var devices = sc.devices || [sc], box = $('cards');
-    heading('printer', 'Status snapshot', sc.devices ? 'Printers' : sc.name);
+    heading('Status snapshot', sc.devices ? 'Printers' : sc.name);
     box.replaceChildren();
     if (!devices.length) box.append(empty('printer', 'No printers configured', 'Add a printer to the server configuration.'));
     devices.forEach(function (device) {
@@ -1062,7 +1064,7 @@ body.full .view{position:absolute;inset:0}
         job.append(el('strong', 'grow', s.job_file || 'Print progress'));
         info.append(job);
         if (s.progress != null) {
-          job.append(el('strong', 'mono', Math.round(100 * s.progress) + '%'));
+          job.append(el('strong', '', Math.round(100 * s.progress) + '%'));
           info.append(meter(s.progress));
         }
         var labels = [];
@@ -1074,7 +1076,7 @@ body.full .view{position:absolute;inset:0}
         var temps = el('div', 'row temperatures');
         for (var key of ['nozzle', 'bed']) {
           var c = s[key + '_c'];
-          if (c != null) temps.append(el('span', 'mono', words(key) + ' ' + Math.round(c) + ' \u00b0C'));
+          if (c != null) temps.append(el('span', '', words(key) + ' ' + Math.round(c) + ' \u00b0C'));
         }
         info.append(temps);
       }
@@ -1400,7 +1402,7 @@ body.full .view{position:absolute;inset:0}
     queue.shown = shown;
     var box = ui.queue;
     box.replaceChildren();
-    heading('list', data ? data.queue.length + ' queued' : 'Physical tools', 'Print queue');
+    heading(data ? data.queue.length + ' queued' : 'Physical tools', 'Print queue');
     status(queue.sending ? 'Saving\u2026' : queue.live ? 'Live' : queue.offline || !QUEUE_TOKEN ? 'Read only' : 'Connecting\u2026',
       queue.live ? 'good' : '', queue.live ? 'tick' : 'clock');
     if (queue.offline) {
@@ -1479,7 +1481,7 @@ body.full .view{position:absolute;inset:0}
     for (var item of [document.querySelector('header'), ui.summary, ui.checks, ui.full, ui.viewWrap,
                       ui.controls, ui.queue, $('noPaths'), $('warnings'), $('cards')]) item.hidden = true;
     if (p.isError) {
-      heading('alert', 'Physical tools', 'Could not complete the request');
+      heading('Physical tools', 'Could not complete the request');
       showError(textOf(p));
       return;
     }
