@@ -1,8 +1,6 @@
 //! [`Cc2Printer`]: the `PrinterDevice` for one Elegoo Centauri Carbon 2.
 
-use crate::codes::{
-    M_FILE_DETAIL, M_PAUSE, M_RESUME, M_START, M_STATUS, M_STOP, as_i64, map_status,
-};
+use crate::codes::{M_FILE_DETAIL, M_PAUSE, M_RESUME, M_START, M_STATUS, M_STOP, map_status};
 use crate::core::{self, ActorParams, Core, Link, Timings};
 use crate::mqtt::MqttConnector;
 use crate::upload::{Uploader, validate_file_name};
@@ -286,12 +284,16 @@ impl PrinterDevice for Cc2Printer {
                 )),
                 other => other,
             })?;
-        match detail.get("size").and_then(as_i64) {
-            Some(size) if size as u64 != receipt.bytes => Err(DeviceError::Other(format!(
+        // The firmware can use floating-point JSON numbers. Never round a partial byte count to a match.
+        match detail.get("size").and_then(Value::as_f64) {
+            Some(size) if size == receipt.bytes as f64 => Ok(()),
+            Some(size) => Err(DeviceError::Other(format!(
                 "the printer stored {size} bytes of {file_name}, we sent {}",
                 receipt.bytes
             ))),
-            _ => Ok(()),
+            None => Err(DeviceError::Other(format!(
+                "the printer did not report a size for {file_name}; the upload could not be verified"
+            ))),
         }
     }
 
@@ -561,6 +563,16 @@ mod tests {
             .insert("short.gcode".into(), 100);
         let err = p.upload("short.gcode", data.clone()).await.unwrap_err();
         assert!(err.to_string().contains("stored 100 bytes"), "{err}");
+
+        // A successful method reply without a usable byte count is not verification.
+        for detail in [
+            json!({}),
+            json!({"size": "unknown"}),
+            json!({"size": 2499.8}),
+        ] {
+            fake.state.lock().unwrap().file_detail = Some(detail);
+            assert!(p.upload("part.gcode", data.clone()).await.is_err());
+        }
     }
 
     #[tokio::test]

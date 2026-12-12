@@ -55,6 +55,8 @@ pub(crate) struct WireStatus {
     #[serde(default)]
     pub job_file: Option<String>,
     #[serde(default)]
+    pub job_cancelled: Option<bool>,
+    #[serde(default)]
     pub message: Option<String>,
 }
 
@@ -71,6 +73,7 @@ impl WireStatus {
             nozzle_c: self.nozzle_c,
             bed_c: self.bed_c,
             job_file: self.job_file,
+            job_cancelled: self.job_cancelled.unwrap_or(false),
             message: self.message,
         }
     }
@@ -186,6 +189,24 @@ mod tests {
             parse_line(r#"{"event":"log","text":"hi"}"#),
             Ok(Incoming::Ignored)
         ));
+    }
+
+    #[test]
+    fn a_stopped_job_is_distinct_from_a_successful_finish() {
+        for (text, cancelled) in [
+            (r#"{"state":"finished","job_cancelled":true}"#, true),
+            (r#"{"state":"finished"}"#, false),
+        ] {
+            let wire: WireStatus = serde_json::from_str(text).unwrap();
+            let status = wire.into_status(DeviceId::new());
+            assert_eq!(status.job_cancelled, cancelled);
+            let json = serde_json::to_value(&status).unwrap();
+            assert_eq!(json.get("job_cancelled").is_some(), cancelled);
+            assert_eq!(
+                serde_json::from_value::<DeviceStatus>(json).unwrap(),
+                status
+            );
+        }
     }
 
     #[test]

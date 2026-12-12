@@ -1,7 +1,7 @@
 //! Watching printers: logs state changes, and settles a running request from what its printer reports.
 //!
 //! The rules for a `Running` request, from the printer's [`PrinterState`]:
-//! - `Finished` -> `Done`, and the weight from the reviewed summary is deducted from the spool in the printer.
+//! - `Finished` -> `Done` and deduct the reviewed weight, or `Cancelled` without a deduction for a reported stop.
 //! - `Error` -> `Failed`, with the printer's message.
 //! - `Idle` without a `Finished` first -> `Done` only if the last progress seen was about 100%, else `Failed`.
 //! - `Offline` -> nothing. The request stays `Running`; after [`crate::PrintConfig::offline_grace`] the printer is flagged
@@ -215,6 +215,15 @@ impl PrintManager {
                     .unwrap_or_else(|| "the printer reported an error".into());
                 self.fail_running(&request, format!("the printer reported an error: {why}"))
                     .await
+            }
+            PrinterState::Finished if settled && status.job_cancelled => {
+                self.move_to(
+                    &request.id,
+                    PrintRequestState::Cancelled,
+                    Some("stopped on the printer".into()),
+                    Actor::System,
+                )
+                .await
             }
             PrinterState::Finished if settled => self.finish_running(&request).await,
             PrinterState::Idle if settled => {

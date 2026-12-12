@@ -183,6 +183,7 @@ pub struct FakePrintService {
     /// `start_next:<device>`, `add_spool`, `load_spool`, `remove_spool`.
     pub calls: Mutex<Vec<String>>,
     pub refuse_with: Mutex<Option<String>>,
+    pub cancel_reason: Mutex<Option<String>>,
 }
 
 impl FakePrintService {
@@ -324,6 +325,7 @@ impl PrintService for FakePrintService {
         self.record(format!("cancel:{by:?}"));
         self.with_request(id, |r| {
             r.state = PrintRequestState::Cancelled;
+            r.reason = self.cancel_reason.lock().unwrap().clone();
             r.clone()
         })
     }

@@ -38,6 +38,8 @@ Two surfaces:
 | GET | `/v1/devices` | `{devices: [{info, status}]}`. A printer that does not answer in 3 s is `offline`. |
 | GET | `/v1/devices/{id}/status` | `DeviceStatus` |
 
+When `state` is `finished`, the optional `job_cancelled: true` means the printer reported a stop rather than success.
+
 ### Print requests and queue
 
 In this API a print starts only through `POST /v1/devices/{id}/start-next`, and only with a body saying both

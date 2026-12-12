@@ -16,6 +16,7 @@ pub(crate) const M_START: u32 = 1020;
 pub(crate) const M_PAUSE: u32 = 1021;
 pub(crate) const M_STOP: u32 = 1022;
 pub(crate) const M_RESUME: u32 = 1023;
+const STOPPED: i64 = 2504;
 
 /// Machine status (`machine_status.status`): the state and a short label for it.
 pub(crate) fn machine_status(code: i64) -> (PrinterState, &'static str) {
@@ -31,7 +32,8 @@ pub(crate) fn machine_status(code: i64) -> (PrinterState, &'static str) {
         8 => (Busy, "self check"),
         9 => (Busy, "updating"),
         10 => (Preparing, "homing"),
-        11 => (Preparing, "transferring a file"),
+        // Staging a queued file transfers it without starting a job.
+        11 => (Busy, "transferring a file"),
         12 => (Busy, "composing the timelapse video"),
         13 => (Busy, "extruder operating"),
         14 => (Error, "emergency stop"),
@@ -54,7 +56,7 @@ pub(crate) fn print_sub_status(code: i64) -> Option<(PrinterState, &'static str)
         2501 => (Printing, "pausing"),
         2502 | 2505 => (Paused, "paused"),
         2503 => (Busy, "stopping"),
-        2504 => (Finished, "stopped"),
+        STOPPED => (Finished, "stopped"),
         _ => return None,
     })
 }
@@ -99,35 +101,36 @@ fn text(v: &Value, path: &[&str]) -> Option<String> {
     cur.as_str().filter(|s| !s.is_empty()).map(str::to_string)
 }
 
-/// The state and a detail message for one machine/sub-status pair. `print_state` is `print_status.state`, the
-/// fallback when the sub-status is one we do not know.
+/// State, detail and whether the job was cancelled. `print_status.state` is the fallback for unknown sub-statuses.
 pub(crate) fn classify(
     machine: i64,
     sub: i64,
     print_state: Option<&str>,
-) -> (PrinterState, Option<String>) {
+) -> (PrinterState, Option<String>, bool) {
     let (state, label) = machine_status(machine);
     if machine != 2 {
-        return match state {
-            PrinterState::Idle => (state, None),
+        let message = match state {
+            PrinterState::Idle => None,
             _ if label == "unknown machine status" => {
-                (state, Some(format!("unknown machine status {machine}")))
+                Some(format!("unknown machine status {machine}"))
             }
-            _ => (state, Some(label.to_string())),
+            _ => Some(label.to_string()),
         };
+        return (state, message, false);
     }
     if let Some((state, label)) = print_sub_status(sub) {
         let message = (label != "printing").then(|| label.to_string());
-        return (state, message);
+        return (state, message, sub == STOPPED);
     }
     match print_state {
-        Some("paused") => (PrinterState::Paused, Some("paused".into())),
-        Some("complete") => (PrinterState::Finished, Some("complete".into())),
-        Some("cancelled" | "stopped") => (PrinterState::Finished, Some("stopped".into())),
-        Some("error") => (PrinterState::Error, Some("print error".into())),
+        Some("paused") => (PrinterState::Paused, Some("paused".into()), false),
+        Some("complete") => (PrinterState::Finished, Some("complete".into()), false),
+        Some("cancelled" | "stopped") => (PrinterState::Finished, Some("stopped".into()), true),
+        Some("error") => (PrinterState::Error, Some("print error".into()), false),
         _ => (
             PrinterState::Printing,
             Some(format!("unknown print sub-status {sub}")),
+            false,
         ),
     }
 }
@@ -145,7 +148,7 @@ pub(crate) fn map_status(device_id: &DeviceId, status: &Value) -> DeviceStatus {
     let print_state = status
         .pointer("/print_status/state")
         .and_then(Value::as_str);
-    let (mut state, mut message) = classify(machine, sub, print_state);
+    let (mut state, mut message, job_cancelled) = classify(machine, sub, print_state);
 
     // An active exception is an error, unless the job already ended (a stop or a finish leaves old ones around).
     let exceptions: Vec<i64> = status
@@ -179,6 +182,7 @@ pub(crate) fn map_status(device_id: &DeviceId, status: &Value) -> DeviceStatus {
 
     let mut out = DeviceStatus::offline(device_id.clone());
     out.state = state;
+    out.job_cancelled = job_cancelled;
     out.message = message;
     out.nozzle_c = num(status, &["extruder", "temperature"]).map(|t| t as f32);
     out.bed_c = num(status, &["heater_bed", "temperature"]).map(|t| t as f32);
@@ -223,7 +227,7 @@ mod tests {
             (8, Busy),
             (9, Busy),
             (10, Preparing),
-            (11, Preparing),
+            (11, Busy),
             (12, Busy),
             (13, Busy),
             (14, Error),
@@ -271,6 +275,28 @@ mod tests {
         let s = map_status(&id(), &st(2, 4242));
         assert_eq!(s.state, PrinterState::Printing);
         assert!(s.message.unwrap().contains("4242"));
+    }
+
+    #[test]
+    fn transferring_a_file_is_not_evidence_that_a_job_started() {
+        let mut v = st(11, 0);
+        v["print_status"] = json!({"filename": "queued.gcode", "progress": 100});
+        let s = map_status(&id(), &v);
+        assert_eq!(s.state, PrinterState::Busy);
+        assert!(s.job_file.is_none() && s.progress.is_none());
+    }
+
+    #[test]
+    fn a_stop_and_a_successful_finish_have_distinct_outcomes() {
+        assert!(map_status(&id(), &st(2, 2504)).job_cancelled);
+        let mut v = st(2, 4242);
+        for state in ["stopped", "cancelled"] {
+            v["print_status"] = json!({"state": state});
+            assert!(map_status(&id(), &v).job_cancelled);
+        }
+        // Known sub-status wins over stale print_status fields.
+        v["machine_status"]["sub_status"] = json!(2077);
+        assert!(!map_status(&id(), &v).job_cancelled);
     }
 
     #[test]

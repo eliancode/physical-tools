@@ -29,14 +29,14 @@ pub enum PrinterState {
     Offline,
     /// Ready for a job.
     Idle,
-    /// Heating, homing, leveling or transferring a file before the print starts.
+    /// Preparing a print (heating, homing or leveling), not a standalone file upload.
     Preparing,
     Printing,
     Paused,
     /// A job just ended; the bed may still need clearing.
     Finished,
     Error,
-    /// Doing something else (filament load, calibration, firmware update).
+    /// Doing something else (file upload, filament load, calibration, firmware update).
     Busy,
 }
 
@@ -54,6 +54,9 @@ pub struct DeviceStatus {
     pub bed_c: Option<f32>,
     /// File the printer is working on.
     pub job_file: Option<String>,
+    /// A `Finished` job was stopped rather than completed. Absent on older devices and events.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub job_cancelled: bool,
     /// Human-readable detail (an error text, "filament runout").
     pub message: Option<String>,
 }
@@ -71,6 +74,7 @@ impl DeviceStatus {
             nozzle_c: None,
             bed_c: None,
             job_file: None,
+            job_cancelled: false,
             message: None,
         }
     }

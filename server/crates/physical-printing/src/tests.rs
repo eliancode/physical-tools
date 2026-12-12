@@ -481,6 +481,22 @@ async fn cancelling_a_running_print_stops_the_printer() {
 }
 
 #[tokio::test]
+async fn a_stop_reported_by_the_printer_does_not_charge_the_full_print() {
+    let rig = Rig::new().await;
+    let p = rig.printer();
+    let spool = rig.spool("PLA", 100.0).await;
+    rig.mgr.load_spool(&spool.id, Some(p.id())).await.unwrap();
+    let r = rig.running().await;
+    let mut stopped = p.set(PrinterState::Finished, Some(0.4));
+    stopped.job_cancelled = true;
+    rig.mgr.observe_status(stopped, Ts::now()).await.unwrap();
+    let restored = rig.reopen().await;
+    assert_eq!(restored.get(&r.id).await.unwrap().state, Cancelled);
+    assert_eq!(restored.spools().await.unwrap()[0].remaining_g, 100.0);
+    assert_eq!(p.stops.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
 async fn start_refuses_when_the_wrong_spool_is_loaded() {
     let rig = Rig::new().await;
     let petg = rig.spool("PETG", 1000.0).await;

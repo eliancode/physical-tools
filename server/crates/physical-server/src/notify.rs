@@ -439,8 +439,8 @@ fn ended_message(req: &PrintRequest) -> String {
     );
     let body = match req.state {
         PrintRequestState::Done => format!(
-            "The print {what} finished. The printer reported the job done and about {:.0} g of filament was \
-             deducted from the loaded spool. The server cannot see the part: ask the person whether it came out \
+            "The print {what} finished. The server deducts the estimated {:.0} g of filament if a loaded \
+             spool was recorded. The server cannot see the part: ask the person whether it came out \
              as expected.",
             req.summary.weight_g
         ),
@@ -448,13 +448,10 @@ fn ended_message(req: &PrintRequest) -> String {
             "The print {what} FAILED: {}",
             req.reason.as_deref().unwrap_or("no reason was recorded")
         ),
-        PrintRequestState::Cancelled => format!(
-            "The print {what} was stopped before it finished{}.",
-            req.reason
-                .as_deref()
-                .map(|r| format!(": {r}"))
-                .unwrap_or_default()
-        ),
+        PrintRequestState::Cancelled => match &req.reason {
+            Some(reason) => format!("The request for {what} was cancelled: {reason}."),
+            None => format!("The request for {what} was cancelled before it ran."),
+        },
         other => format!("The print {what} ended as {other:?}."),
     };
     format!(
@@ -545,7 +542,7 @@ mod tests {
         let sent = rec.sent.lock().unwrap().clone();
         assert_eq!(sent.len(), 1, "{sent:?}");
         assert_eq!(sent[0].0, "thread-1");
-        assert!(sent[0].1.contains("Bracket") && sent[0].1.contains("stopped"));
+        assert!(sent[0].1.contains("Bracket") && sent[0].1.contains("cancelled"));
         assert!(n.snapshot().is_empty());
     }
 

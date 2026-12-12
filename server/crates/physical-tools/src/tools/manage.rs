@@ -485,9 +485,8 @@ impl Tool for CancelPrint {
     }
     fn description(&self) -> &str {
         "Stop a print: cancel a running print, or take a queued one out of the queue. Use it only when the person asks \
-         you to stop or cancel it. T3 Code asks the person to approve the call. The request ends as cancelled and \
-         the printer is stopped; a print that has already finished cannot be cancelled. Returns the request's \
-         new state."
+         you to stop or cancel it. T3 Code asks the person to approve the call. The request ends as cancelled; \
+         tell the person immediately if the printer did not confirm the stop. A finished print cannot be cancelled."
     }
     fn input_schema(&self) -> Value {
         json!({
@@ -515,11 +514,19 @@ impl Tool for CancelPrint {
             .cancel(&id, Actor::Person)
             .await
             .map_err(|e| print_error("Cancelling the print", e))?;
+        let message = match &req.reason {
+            Some(reason) => format!(
+                "Request cancelled: {reason}. Tell the person now and record it in the part's log."
+            ),
+            None => "The request was cancelled. Tell the person, and record it in the part's log."
+                .into(),
+        };
         Ok(json!({
             "ok": true,
             "request_id": req.id,
             "state": req.state,
-            "message": "The print was cancelled. Tell the person, and record it in the part's log.",
+            "reason": req.reason,
+            "message": message,
         }))
     }
 }
@@ -1040,6 +1047,23 @@ mod tests {
             .unwrap();
         assert_eq!(out["state"], "cancelled");
         assert_eq!(f.printing.called(), vec!["cancel:Person".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn cancel_print_passes_on_an_unconfirmed_stop() {
+        let f = Fixture::new();
+        let id = f.put_request("dev_one", PrintRequestState::Running);
+        let warning = "the printer did not confirm the stop; check the printer";
+        *f.printing.cancel_reason.lock().unwrap() = Some(warning.into());
+        let out = CancelPrint::new(&f.deps())
+            .call(
+                &with_start(&f, PermissionMode::Plan),
+                json!({"request_id": id}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(out["state"], "cancelled");
+        assert!(out["message"].as_str().unwrap().contains(warning));
     }
 
     #[tokio::test]

@@ -1036,8 +1036,10 @@ impl PrintService for PrintManager {
                     }
                 }
                 None => {
-                    reason =
-                        Some("cancelled on the server; the printer is no longer registered".into());
+                    reason = Some(
+                        "cancelled on the server, but the printer is no longer registered; check the printer"
+                            .into(),
+                    );
                 }
             }
         }

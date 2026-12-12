@@ -121,6 +121,10 @@ The printer's current status. An unreachable printer is a normal answer, `"state
 
 `state` is required and one of `offline`, `idle`, `preparing`, `printing`, `paused`, `finished`, `error`, `busy`. Everything else is optional (leave it out or `null`). `progress` is 0.0 to 1.0. Use `message` for a human-readable detail such as an error text. The server adds the device id and a timestamp. The same object is the `status` field of events.
 
+Use `busy` for a file transfer that does not start a print. For a job stopped on the printer, send `state: "finished"`
+with `job_cancelled: true`. Without that flag the server treats `finished` as success and deducts the full estimated
+weight from the loaded spool.
+
 ### `upload`
 
 Put a G-code file on the printer's storage. The file arrives in one of two forms:

@@ -45,6 +45,8 @@ pub(crate) struct FakeState {
     pub silent: HashSet<u32>,
     /// Stored files, answered by method 1046.
     pub files: HashMap<String, u64>,
+    /// Override the file-detail reply to simulate incomplete firmware responses.
+    pub file_detail: Option<Value>,
     pub register_error: Option<String>,
     /// How many registrations it accepted.
     pub registrations: usize,
@@ -134,6 +136,11 @@ impl FakeCc2 {
         } else {
             code
         };
+        if method == 1046
+            && let Some(detail) = &st.file_detail
+        {
+            result = detail.clone();
+        }
         result["error_code"] = json!(code);
         vec![(
             format!("{base}/{client}/api_response"),
