@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Update the installed physical-tools service without touching a developer checkout."""
+
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+from urllib.request import urlopen
+
+ORIGIN = "https://github.com/eliancode/physical-tools.git"
+# The first release predates the updater and works even before its tag is published.
+FIRST = "678b578f8cc8843851c3ef6a8f11435338c4d385"
+HOME = Path.home()
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
+CONF = CONFIG / "physical-tools"
+UNITS = CONFIG / "systemd/user"
+BIN = HOME / ".local/bin"
+DATA = HOME / ".local/share/physical-tools"
+CACHE = Path(os.environ.get("XDG_CACHE_HOME", HOME / ".cache")) / "physical-tools"
+SERVER = "physical-server.service"
+TIMER = "physical-update.timer"
+
+
+def output(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+
+def systemctl(*args):
+    subprocess.run(["systemctl", "--user", *args], check=True)
+
+
+def latest(track):
+    if track == "dev":
+        return "main", output("git", "ls-remote", "--exit-code", ORIGIN, "refs/heads/main").split()[0]
+    refs = output("git", "ls-remote", "--tags", ORIGIN, "v*")
+    tags = {ref: sha for sha, ref in (line.split() for line in refs.splitlines())}
+    releases = {(0, 0, 1): ("v0.0.1", FIRST)}
+    for ref, sha in tags.items():
+        match = re.fullmatch(r"refs/tags/v(\d+)\.(\d+)\.(\d+)", ref)
+        if match:
+            version = tuple(map(int, match.groups()))
+            releases[version] = (ref.split("/")[-1], tags.get(ref + "^{}", sha))
+    return releases[max(releases)]
+
+
+def api(path):
+    with (CONF / "server.toml").open("rb") as file:
+        listen = tomllib.load(file).get("listen", "127.0.0.1:7878")
+    with urlopen(f"http://{listen}/{path}", timeout=6) as response:
+        return json.load(response)
+
+
+def idle():
+    devices = api("v1/devices")["devices"]
+    if any(d["status"]["state"] not in ("idle", "finished", "offline") for d in devices):
+        return False
+    queue = api("v1/queue")
+    if queue["active"] != [] or queue["scheduled"] != []:
+        return False
+    # CAD, slicer and callback subprocesses share the user service's cgroup.
+    group = output("systemctl", "--user", "show", SERVER, "-p", "ControlGroup", "--value")
+    pid = output("systemctl", "--user", "show", SERVER, "-p", "MainPID", "--value")
+    return bool(group) and Path("/sys/fs/cgroup" + group + "/cgroup.procs").read_text().split() == [pid]
+
+
+def restart():
+    systemctl("daemon-reload")
+    systemctl("restart", SERVER)
+    for _ in range(20):
+        try:
+            if api("health")["ok"] is True:
+                return
+        except OSError:
+            pass
+        time.sleep(0.5)
+    raise RuntimeError("server failed its health check")
+
+
+def replace(source, dest):
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        staged = Path(tmp) / dest.name
+        shutil.copy2(source, staged)
+        staged.replace(dest)
+
+
+def install(server, binary, tmp):
+    deploy = server / "deploy"
+    files = {BIN / "physical-server": binary, UNITS / SERVER: deploy / SERVER}
+    # Old releases have no updater. Keep the installed one across downgrades.
+    if (deploy / "physical-update").exists():
+        files[BIN / "physical-update"] = deploy / "physical-update"
+        for name in (TIMER, "physical-update.service"):
+            files[UNITS / name] = deploy / name
+    cad = DATA / "workers/cad"
+    worker = server / "workers/cad"
+    for name in ("setup.sh", "cad_build.py", "README.md", "pyproject.toml"):
+        files[cad / name] = worker / name
+    deps = any(files[cad / n].read_bytes() != (cad / n).read_bytes()
+               for n in ("setup.sh", "pyproject.toml"))
+    with tempfile.TemporaryDirectory(dir=cad) as staging:
+        env = Path(staging)
+        if deps:
+            for name in ("setup.sh", "pyproject.toml"):
+                shutil.copy2(worker / name, env / name)
+            subprocess.run([env / "setup.sh"], check=True,
+                           env={**os.environ, "UV_VENV_RELOCATABLE": "true"})
+        return activate(files, tmp, cad, env)
+
+
+def activate(files, tmp, cad, env):
+    for dest in files:
+        shutil.copy2(dest, tmp / dest.name)
+    if not idle():
+        return False
+
+    old_env = env / "previous"
+    systemctl("stop", SERVER)
+    try:
+        if (env / ".venv").exists():
+            (cad / ".venv").rename(old_env)
+            (env / ".venv").rename(cad / ".venv")
+        for dest, source in files.items():
+            replace(source, dest)
+        restart()
+    except BaseException:
+        for dest in files:
+            replace(tmp / dest.name, dest)
+        if old_env.exists():
+            if (cad / ".venv").exists():
+                (cad / ".venv").rename(env / ".venv")
+            old_env.rename(cad / ".venv")
+        restart()
+        raise
+    return True
+
+
+def update(args):
+    preference = CONF / "update-track"
+    marker = DATA / "installed-revision"
+    track = args.track or (preference.read_text().strip() if preference.exists() else "release")
+    if track not in ("release", "dev"):
+        raise ValueError("invalid update-track")
+    if args.track:
+        preference.write_text(track + "\n")
+    if args.auto:
+        systemctl("enable" if args.auto == "on" else "disable", "--now", TIMER)
+        if not args.track and not args.check:
+            return
+    revision = marker.read_text().strip() if marker.exists() else "unknown"
+    name, sha = latest(track)
+    print(f"{track}: installed {revision[:12]}, latest {name} {sha[:12]}", flush=True)
+    if args.check or revision == sha:
+        return
+    if not idle():
+        print("Busy; update deferred.")
+        return
+    CACHE.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=CACHE) as folder:
+        tmp = Path(folder)
+        repo = tmp / "src"
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        subprocess.run(["git", "-C", repo, "fetch", "--depth=1", ORIGIN, sha], check=True)
+        subprocess.run(["git", "-C", repo, "checkout", "-q", "--detach", sha], check=True)
+        target = CACHE / "target"
+        subprocess.run(["cargo", "build", "--locked", "--release", "-p", "physical-server",
+                        "--target-dir", target], cwd=repo / "server", check=True)
+        if install(repo / "server", target / "release/physical-server", tmp):
+            marker.write_text(sha + "\n")
+            print(f"Installed {name} {sha[:12]}")
+        else:
+            print("Busy after build; update deferred.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--track", choices=("release", "dev"), help="remember this update track")
+    parser.add_argument("--check", action="store_true", help="compare versions without installing")
+    parser.add_argument("--auto", choices=("on", "off"), help="control the hourly user timer")
+    args = parser.parse_args()
+    os.environ["GIT_TERMINAL_PROMPT"] = "0"
+    os.environ["PATH"] += f":{HOME}/.cargo/bin:{BIN}"
+    with (DATA / "update.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        update(args)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, RuntimeError) as exc:
+        sys.exit(f"physical-update: {exc}")

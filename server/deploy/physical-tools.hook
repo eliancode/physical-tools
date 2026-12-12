@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Optional Omarchy post-update hook. Respect the same opt-in as the timer.
+if systemctl --user is-enabled --quiet physical-update.timer 2>/dev/null; then
+  systemctl --user start --no-block physical-update.service
+fi

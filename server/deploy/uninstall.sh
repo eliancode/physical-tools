@@ -9,6 +9,16 @@ UNIT="physical-server.service"
 UNIT_FILE="$CONF_BASE/systemd/user/$UNIT"
 BIN="$HOME/.local/bin/physical-server"
 
+if [ -d "$HOME/.local/share/physical-tools" ]; then
+  exec 9>"$HOME/.local/share/physical-tools/update.lock"
+  flock -n 9 || { echo "Update in progress; retry uninstall when it finishes." >&2; exit 1; }
+fi
+echo "==> Disable automatic updates"
+systemctl --user disable --now physical-update.timer 2>/dev/null || true
+hook="$HOME/.config/omarchy/hooks/post-update.d/physical-tools.hook"
+if cmp -s "$hook" "$(dirname "$0")/physical-tools.hook"; then rm -f "$hook"; fi
+rm -f "$CONF_BASE/systemd/user/physical-update."{timer,service} "$HOME/.local/bin/physical-update"
+
 echo "==> Stop and disable $UNIT"
 if systemctl --user cat "$UNIT" >/dev/null 2>&1; then
   systemctl --user disable --now "$UNIT" || true

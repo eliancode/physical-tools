@@ -1,0 +1,9 @@
+[Unit]
+Description=Update physical-tools when idle
+ConditionPathExists=%h/.local/bin/physical-update
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/physical-update
+Nice=10
+TimeoutStartSec=45min
