@@ -449,6 +449,29 @@ async fn cancel_during_upload_starts_nothing() {
 }
 
 #[tokio::test]
+async fn a_printer_taken_during_upload_is_not_sent_a_start() {
+    for finished_before_upload in [false, true] {
+        let rig = Rig::new().await;
+        let r = rig.file_approved().await;
+        let p = rig.printer();
+        p.hold_upload.store(true, Ordering::SeqCst);
+        let mgr = rig.mgr.clone();
+        let id = p.id();
+        let task = tokio::spawn(async move { mgr.start_next(&id, true, true, false).await });
+        p.upload_entered.notified().await;
+        let status = p.set(PrinterState::Printing, Some(0.1));
+        if finished_before_upload {
+            rig.mgr.observe_status(status, Ts::now()).await.unwrap();
+            p.set(PrinterState::Finished, Some(1.0));
+        }
+        p.release_upload.notify_one();
+        assert!(task.await.unwrap().is_err());
+        assert_eq!(state_of(&rig, &r.id).await, Failed);
+        assert!(p.starts.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
 async fn cancelling_a_running_print_stops_the_printer() {
     let rig = Rig::new().await;
     let r = rig.running().await;
@@ -472,6 +495,34 @@ async fn start_refuses_when_the_wrong_spool_is_loaded() {
             .await,
     );
     assert_eq!(state_of(&rig, &r.id).await, Approved);
+}
+
+#[tokio::test]
+async fn an_earlier_print_can_leave_too_little_on_the_named_spool() {
+    let rig = Rig::new().await;
+    let p = rig.printer();
+    let spool = rig.spool("PLA", 90.0).await;
+    rig.mgr.load_spool(&spool.id, Some(p.id())).await.unwrap();
+    let first = rig.running().await;
+    let mut new = rig.new_request().await;
+    new.spool_id = Some(spool.id);
+    let next = rig.mgr.file_request(new).await.unwrap();
+    rig.mgr.approve(&next.id).await.unwrap();
+    rig.mgr
+        .observe_status(p.set(PrinterState::Finished, Some(1.0)), Ts::now())
+        .await
+        .unwrap();
+    assert_eq!(state_of(&rig, &first.id).await, Done);
+    // 47.5 g remains: enough for 42.5 g, but not the 10 g margin.
+    let why = refused(rig.mgr.start_request(&next.id, true, true, false).await);
+    assert!(why.contains("margin"), "{why}");
+    refused(
+        rig.mgr
+            .schedule_start(&next.id, in_ms(HOUR), true, true, false)
+            .await,
+    );
+    assert_eq!(state_of(&rig, &next.id).await, Approved);
+    assert_eq!(p.uploads.lock().unwrap().len(), 1);
 }
 
 // ---- replay ---------------------------------------------------------------------------------------------------
@@ -697,6 +748,28 @@ async fn stale_idle_right_after_start_is_ignored_within_start_grace() {
 }
 
 #[tokio::test]
+async fn an_ignored_finish_cannot_lend_its_progress_to_the_next_print() {
+    let config = crate::PrintConfig {
+        start_grace: Duration::from_secs(90),
+        ..test_config()
+    };
+    let rig = Rig::with(config, 1).await;
+    let p = rig.printer();
+    let r = rig.running().await;
+    for (state, progress) in [
+        (PrinterState::Finished, Some(1.0)),
+        (PrinterState::Printing, None),
+        (PrinterState::Idle, None),
+    ] {
+        rig.mgr
+            .observe_status(p.set(state, progress), r.updated)
+            .await
+            .unwrap();
+    }
+    assert_eq!(state_of(&rig, &r.id).await, Failed);
+}
+
+#[tokio::test]
 async fn spawned_watcher_settles_a_running_print() {
     let rig = Rig::new().await;
     let p = rig.printer().clone();
@@ -884,6 +957,25 @@ async fn a_scheduled_start_waits_for_its_time_and_survives_a_restart() {
 }
 
 #[tokio::test]
+async fn disabling_queue_automation_calls_off_saved_starts_without_losing_the_queue() {
+    let mut rig = Rig::new().await;
+    let r = rig.file_approved().await;
+    let at = schedule(&rig, &r.id).await;
+    rig.config.queue_automation = false;
+    let disabled = rig.reopen().await;
+    disabled.stage_queue().await;
+    disabled.start_due(at).await;
+    refused(disabled.schedule_start(&r.id, at, true, true, false).await);
+    assert!(rig.printer().uploads.lock().unwrap().is_empty());
+    rig.config.queue_automation = true;
+    let restored = rig.reopen().await;
+    restored.start_due(at).await;
+    assert_eq!(restored.queue().await.unwrap().queue[0].id, r.id);
+    assert!(restored.queue().await.unwrap().scheduled.is_empty());
+    assert!(rig.printer().starts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn a_scheduled_start_takes_the_request_that_was_confirmed() {
     let rig = Rig::new().await;
     let first = rig.file_approved().await;
@@ -937,6 +1029,27 @@ async fn a_scheduled_start_is_dropped_when_the_bed_is_used_first() {
     // The same job going on is the same use of the bed.
     printing_file(&rig, "something-from-the-usb-stick.gcode").await;
     assert_eq!(rig.mgr.bed_uses(&rig.printer().id()), uses + 1);
+}
+
+#[tokio::test]
+async fn a_job_seen_only_by_the_queue_invalidates_the_scheduled_start() {
+    for during_staging in [false, true] {
+        let rig = Rig::new().await;
+        let r = rig.file_approved().await;
+        let at = schedule(&rig, &r.id).await;
+        // No watcher tick between this poll and the next: the bed is no longer known clear.
+        rig.printer().set(PrinterState::Printing, Some(0.9));
+        if during_staging {
+            rig.mgr.stage_queue().await;
+        } else {
+            rig.mgr.start_due(at).await;
+        }
+        rig.printer().set(PrinterState::Finished, Some(1.0));
+        rig.mgr.start_due(Ts(at.0 + 5_000)).await;
+        assert!(rig.printer().starts.lock().unwrap().is_empty());
+        assert_eq!(scheduled(&rig).await, 0);
+        assert_eq!(state_of(&rig, &r.id).await, Approved);
+    }
 }
 
 #[tokio::test]
@@ -1006,6 +1119,36 @@ async fn queued_files_are_put_on_the_free_printer_once() {
     assert_eq!(names, [a.printer_file(), b.printer_file()]);
     assert_eq!(rig.mgr.queue().await.unwrap().on_printer, [a.id, b.id]);
     assert!(rig.printer().starts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn staging_rechecks_the_queue_and_printer_between_files() {
+    for printer_taken in [false, true] {
+        let rig = Rig::new().await;
+        let a = rig.file_approved().await;
+        let b = rig.file_approved().await;
+        let c = rig.file_approved().await;
+        let p = rig.printer();
+        p.hold_upload.store(true, Ordering::SeqCst);
+        let mgr = rig.mgr.clone();
+        let stage = tokio::spawn(async move { mgr.stage_queue().await });
+        p.upload_entered.notified().await;
+        rig.mgr.cancel(&b.id, Actor::Person).await.unwrap();
+        if printer_taken {
+            p.set(PrinterState::Printing, Some(0.1));
+        }
+        p.hold_upload.store(false, Ordering::SeqCst);
+        p.release_upload.notify_one();
+        stage.await.unwrap();
+        let mut expected = vec![a.printer_file()];
+        if !printer_taken {
+            expected.push(c.printer_file());
+        }
+        let uploads = p.uploads.lock().unwrap();
+        let names: Vec<_> = uploads.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, expected);
+        assert!(p.starts.lock().unwrap().is_empty());
+    }
 }
 
 #[tokio::test]

@@ -181,7 +181,10 @@ impl PrintManager {
             } else {
                 r.offline_since = None;
                 r.offline_warned = false;
-                if let Some(p) = status.progress {
+                // Idle/finished can still carry the previous job's 100% during start_grace.
+                if has_job(status.state)
+                    && let Some(p) = status.progress
+                {
                     r.last_progress = Some(p);
                 }
                 r.in_job = has_job(status.state);
@@ -245,8 +248,26 @@ impl PrintManager {
     /// the printer's screen. Callers hold `cmd`.
     async fn job_seen(&self, status: &DeviceStatus) -> Result<()> {
         let device_id = &status.device_id;
-        if self.lock_state().active_on(device_id).is_some() {
-            return Ok(());
+        let armed = match self.lock_state().active_on(device_id) {
+            Some(r)
+                if r.state == PrintRequestState::Running
+                    || status.state == PrinterState::Preparing =>
+            {
+                return Ok(());
+            }
+            Some(r) => Some(r.id.clone()),
+            None => None,
+        };
+        if let Some(id) = armed {
+            // Armed means we haven't issued start yet. A print seen now used the confirmed bed,
+            // even if it has already finished by the time our upload returns.
+            self.move_to(
+                &id,
+                PrintRequestState::Failed,
+                Some("another job used the printer during upload; check the bed".into()),
+                Actor::System,
+            )
+            .await?;
         }
         let was_in_job = self.lock_runtime().get(device_id).is_some_and(|r| r.in_job);
         if !was_in_job {

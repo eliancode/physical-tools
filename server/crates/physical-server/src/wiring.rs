@@ -9,7 +9,7 @@ use crate::notify::{Notifier, T3Cli};
 use physical_api::state::AppState;
 use physical_device::{DeviceConfig, DeviceRegistry, PluginConfig};
 use physical_device_cc2::Cc2Driver;
-use physical_printing::{PrintManager, StockAnalyzer};
+use physical_printing::{PrintConfig, PrintManager, StockAnalyzer};
 use physical_store::Store;
 use physical_tools::{
     McpResource, ToolContext, ToolDeps, card_router, mcp_router, standard_registry, viewer_resource,
@@ -91,11 +91,16 @@ pub async fn build_app(config: &Config) -> anyhow::Result<App> {
     info!(?report, "devices loaded");
 
     // ---- printing: requests, queue, filament ----
-    let printing = PrintManager::open(
+    let may_start = config.permissions().decide(Capability::StartPrint) == Decision::Allow;
+    let printing = PrintManager::open_with(
         store.events.clone(),
         store.blobs.clone(),
         registry.clone(),
         Arc::new(StockAnalyzer),
+        PrintConfig {
+            queue_automation: may_start,
+            ..PrintConfig::default()
+        },
     )
     .await?;
     // Runs until the process exits: the watchers log printer state changes and expire stale requests.
@@ -112,7 +117,6 @@ pub async fn build_app(config: &Config) -> anyhow::Result<App> {
     notifier.spawn(store.events.clone());
 
     // ---- asking the person for a clear bed (only where this server may start prints at all) ----
-    let may_start = config.permissions().decide(Capability::StartPrint) == Decision::Allow;
     if may_start && let Some(path) = config.notify_send() {
         BedPrompts::new(Arc::new(NotifySend { path }), printing.clone())
             .spawn(store.events.clone());

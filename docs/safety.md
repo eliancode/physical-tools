@@ -94,5 +94,6 @@ unasked. It has the same two layers as `start_print`.
 ## Turning things off
 
 Remove `start_print` or `camera` from `extra` in `server.toml` and run `systemctl --user restart physical-server`;
-`physical-server doctor` reports the effective permissions. `deploy/uninstall.sh` removes the service and keeps your
-config and data.
+`physical-server doctor` reports the effective permissions. Restarting without `start_print` also stops background
+uploads and calls off scheduled starts. The requests stay queued; restoring the permission does not reschedule them.
+`deploy/uninstall.sh` removes the service and keeps your config and data.
