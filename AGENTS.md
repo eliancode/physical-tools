@@ -4,8 +4,9 @@
 
 ## Working on the repo
 
-We push straight to `main`. There are no pull requests: agent-written code doesn't need that abstraction.
-
-- **Own branch, own worktree:** never work in the main checkout, so other agents running at the same time aren't disturbed.
-- **No PR:** don't open one.
-- **Review first:** when the work is done, stop and ask the user to review the branch. You don't have permission to merge or push to `main` unless the user grants it, in the original prompt or later. Asking for review is how you ask for that permission, just not in a PR format.
+- **Own branch, own worktree:** start from the latest `origin/main` in a separate worktree. Never work in the main
+  checkout, so other agents can work undisturbed.
+- **Open a pull request:** follow the [contribution workflow](CONTRIBUTING.md#workflow) and target `main`. In T3 Code,
+  link the PR to the current thread.
+- **Review first:** ask the user to review the PR. Merge only with the user's explicit permission, given in the
+  original request or later. Never push directly to `main`.
