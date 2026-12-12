@@ -7,10 +7,10 @@
 //!   person's word that the bed is clear and the filament is loaded, passed as two booleans that must both be true.
 
 use super::{ToolDeps, parse_input, viewer_meta};
-use crate::queue::{local_time, parse_time};
+use crate::queue::{local_time, parse_time, places};
 use crate::{Tool, ToolContext, ToolError};
 use async_trait::async_trait;
-use physical_printing::{PrintError, PrintService};
+use physical_printing::{PrintError, PrintService, validate_schedule_time};
 use physical_types::event::Actor;
 use physical_types::permissions::Capability;
 use physical_types::printing::{PrintRequest, PrintRequestState};
@@ -73,19 +73,6 @@ fn set_callback(
         (Some(_), None) => "not set: this server has no callbacks".to_string(),
         (None, _) => "not set: no `notify_thread_id` was given".to_string(),
     }
-}
-
-/// Each request's place among the queued requests of its printer, 1 = next.
-fn places(queue: &[PrintRequest]) -> Vec<(PrintRequestId, usize)> {
-    let mut count = std::collections::HashMap::new();
-    queue
-        .iter()
-        .map(|r| {
-            let n: &mut usize = count.entry(&r.device_id).or_default();
-            *n += 1;
-            (r.id.clone(), *n)
-        })
-        .collect()
 }
 
 /// A print left waiting in the queue needs a thread to tell when the person moves it.
@@ -192,8 +179,7 @@ impl Tool for QueuePrint {
             .await
             .map_err(|e| print_error("Reading the queue", e))?;
         let position = places(&queue.queue)
-            .into_iter()
-            .find(|(queued, _)| queued == &id)
+            .find(|(queued, _)| queued.id == id)
             .map(|(_, place)| place);
         Ok(json!({
             "ok": true,
@@ -288,6 +274,35 @@ impl StartPrint {
             callbacks: deps.callbacks.clone(),
         }
     }
+
+    /// A refused start can leave the request queued, but a cancellation or failure during upload does not.
+    async fn start_error(
+        &self,
+        what: &str,
+        original: &PrintRequest,
+        thread: &Option<String>,
+        error: PrintError,
+    ) -> ToolError {
+        let queued = self
+            .printing
+            .get(&original.id)
+            .await
+            .is_ok_and(|r| r.state == PrintRequestState::Approved);
+        // Only register newly queued requests. A failed attempt from another thread must not
+        // replace the callback of a print that was already waiting.
+        if queued && original.state == PrintRequestState::AwaitingReview {
+            set_callback(&self.callbacks, &original.id, thread);
+        }
+        if let PrintError::Refused(why) = error {
+            let status = if queued {
+                "The request is still approved and in the queue."
+            } else {
+                "Check its current state with `queue_status`."
+            };
+            return ToolError::Failed(format!("{what} was refused: {why}. {status}"));
+        }
+        print_error(what, error)
+    }
 }
 
 #[derive(Deserialize)]
@@ -356,7 +371,7 @@ impl Tool for StartPrint {
         }
         let thread = thread_id(input.notify_thread_id.as_deref())?;
         let at = match input.not_before.as_deref().map(str::trim) {
-            None | Some("") => None,
+            None => None,
             Some(text) => {
                 let at = parse_time(text).ok_or_else(|| {
                     ToolError::InvalidInput(format!(
@@ -364,13 +379,13 @@ impl Tool for StartPrint {
                          `2026-12-11T07:00:00+01:00`. Nothing was started."
                     ))
                 })?;
-                if at.0 <= Ts::now().0 {
-                    return Err(ToolError::InvalidInput(format!(
-                        "`not_before` is in the past (it is {} now). Leave it out to start now. Nothing was \
-                         started.",
-                        local_time(Ts::now())
-                    )));
-                }
+                let now = Ts::now();
+                validate_schedule_time(at, now).map_err(|e| {
+                    ToolError::InvalidInput(format!(
+                        "Invalid `not_before`: {e} (it is {} now). Nothing was started.",
+                        local_time(now)
+                    ))
+                })?;
                 Some(at)
             }
         };
@@ -380,15 +395,9 @@ impl Tool for StartPrint {
         let id = PrintRequestId::from(input.request_id.trim());
         let req = request_or_explain(self.printing.as_ref(), &id).await?;
         let approved_now = approve_if_waiting(self.printing.as_ref(), &req).await?;
-        let still_queued = |e: PrintError| match e {
-            PrintError::Refused(why) => PrintError::Refused(format!(
-                "{why}. The request is still approved and in the queue"
-            )),
-            other => other,
-        };
 
         if let Some(at) = at {
-            let start = self
+            let start = match self
                 .printing
                 .schedule_start(
                     &id,
@@ -398,7 +407,14 @@ impl Tool for StartPrint {
                     input.level_bed,
                 )
                 .await
-                .map_err(|e| print_error("Scheduling the print", still_queued(e)))?;
+            {
+                Ok(start) => start,
+                Err(e) => {
+                    return Err(self
+                        .start_error("Scheduling the print", &req, &thread, e)
+                        .await);
+                }
+            };
             return Ok(json!({
                 "ok": true,
                 "request_id": id,
@@ -421,13 +437,9 @@ impl Tool for StartPrint {
         {
             Ok(started) => started,
             Err(e) => {
-                // It may be left waiting in the queue, where this thread should still hear about it.
-                if let Ok(r) = self.printing.get(&id).await
-                    && r.state == PrintRequestState::Approved
-                {
-                    set_callback(&self.callbacks, &id, &thread);
-                }
-                return Err(print_error("Starting the print", still_queued(e)));
+                return Err(self
+                    .start_error("Starting the print", &req, &thread, e)
+                    .await);
             }
         };
 
@@ -736,7 +748,10 @@ impl Tool for ReorderQueue {
             .await
             .map_err(|e| print_error("Reading the queue", e))?;
         if let (Some(t), Some(cb)) = (&thread, &self.callbacks) {
-            cb.order_seen(t, &places(&queue.queue));
+            let seen: Vec<_> = places(&queue.queue)
+                .map(|(r, n)| (r.id.clone(), n))
+                .collect();
+            cb.order_seen(t, &seen);
         }
         Ok(json!({
             "ok": true,
@@ -910,7 +925,8 @@ mod tests {
         let f = Fixture::new();
         let id = f.put_request("dev_one", PrintRequestState::Approved);
         let mut input = start_input(&id);
-        input["not_before"] = json!("2999-01-01T07:00:00+01:00");
+        let later = local_time(Ts(Ts::now().0 + 3_600_000));
+        input["not_before"] = json!(later);
         let ctx = with_start(&f, PermissionMode::Plan);
         // A waiting print needs a thread to tell about it.
         let refused = StartPrint::new(&f.deps()).call(&ctx, input.clone()).await;
@@ -918,7 +934,7 @@ mod tests {
         assert!(f.printing.called().is_empty());
         input["notify_thread_id"] = json!("thread-1");
         let out = StartPrint::new(&f.deps()).call(&ctx, input).await.unwrap();
-        assert!(out["scheduled_for"].as_str().unwrap().starts_with("299"));
+        assert_eq!(out["scheduled_for"], later);
         assert_eq!(out["state"], "approved");
         assert_eq!(
             f.printing.called(),
@@ -936,17 +952,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_bad_or_past_time_stops_before_anything_happens() {
+    async fn an_invalid_start_time_never_approves_or_starts_the_request() {
         let f = Fixture::new();
         let id = f.put_request("dev_one", PrintRequestState::AwaitingReview);
-        for bad in ["7am", "2020-01-01T07:00:00+01:00"] {
+        for bad in [
+            "7am",
+            "2020-01-01T07:00:00+01:00",
+            "2999-01-01T07:00:00+01:00",
+            "  ",
+        ] {
             let mut input = start_input(&id);
             input["not_before"] = json!(bad);
+            input["notify_thread_id"] = json!("thread-1");
             let err = StartPrint::new(&f.deps())
                 .call(&with_start(&f, PermissionMode::Plan), input)
                 .await
                 .unwrap_err();
             assert!(matches!(err, ToolError::InvalidInput(_)), "{bad}: {err:?}");
+            assert_eq!(
+                f.printing.state_of(&id),
+                Some(PrintRequestState::AwaitingReview)
+            );
         }
         assert!(f.printing.called().is_empty());
     }
@@ -972,6 +998,35 @@ mod tests {
         assert_eq!(out["callback"], "set");
         assert!(out["printer_file"].as_str().unwrap().ends_with(".gcode"));
         assert_eq!(f.printing.called(), vec!["approve".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn queue_status_and_queue_print_agree_on_each_printers_positions() {
+        let f = Fixture::new();
+        let a = f.put_request("dev_one", PrintRequestState::Approved);
+        let b = f.put_request("dev_two", PrintRequestState::Approved);
+        let c = f.put_request("dev_one", PrintRequestState::AwaitingReview);
+        let ctx = with_start(&f, PermissionMode::Plan);
+        let queued = f
+            .registry()
+            .invoke(
+                &ctx,
+                "queue_print",
+                json!({"request_id": c, "notify_thread_id": "thread-1"}),
+            )
+            .await
+            .unwrap();
+        let snapshot = f
+            .registry()
+            .invoke(&ctx, "queue_status", json!({}))
+            .await
+            .unwrap();
+        let entries = &snapshot["queue"];
+        for (i, (id, position)) in [(a, 1), (b, 1), (c, 2)].into_iter().enumerate() {
+            assert_eq!(entries[i]["request_id"], json!(id));
+            assert_eq!(entries[i]["position"], position);
+        }
+        assert_eq!(entries[2]["position"], queued["position"]);
     }
 
     #[tokio::test]
@@ -1019,6 +1074,31 @@ mod tests {
             "{err:?}"
         );
         assert_eq!(f.printing.state_of(&id), Some(PrintRequestState::Approved));
+    }
+
+    #[tokio::test]
+    async fn a_refused_schedule_registers_only_newly_queued_requests() {
+        let f = Fixture::new();
+        let rec = Arc::new(Recorder::default());
+        let mut deps = f.deps();
+        deps.callbacks = Some(rec.clone());
+        *f.printing.refuse_schedule_with.lock().unwrap() = Some("bed is not clear".into());
+        let id = f.put_request("dev_one", PrintRequestState::AwaitingReview);
+        let mut input = start_input(&id);
+        input["not_before"] = json!(local_time(Ts(Ts::now().0 + 3_600_000)));
+        for thread in ["thread-1", "thread-2"] {
+            input["notify_thread_id"] = json!(thread);
+            let err = StartPrint::new(&deps)
+                .call(&with_start(&f, PermissionMode::Plan), input.clone())
+                .await
+                .unwrap_err();
+            assert!(matches!(err, ToolError::Failed(m) if m.contains("still approved")));
+        }
+        assert_eq!(
+            *rec.0.lock().unwrap(),
+            [(id.to_string(), "thread-1".into())]
+        );
+        assert!(f.printing.scheduled.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

@@ -145,6 +145,20 @@ fn confirmed(bed_clear: bool, filament_loaded: bool) -> Result<()> {
     )
 }
 
+/// Also used by `start_print` to reject invalid times before approving a request.
+pub fn validate_schedule_time(at: Ts, now: Ts) -> Result<()> {
+    if at <= now {
+        return refused("the scheduled time is in the past");
+    }
+    if at.0.saturating_sub(now.0) as u128 > MAX_SCHEDULE_AHEAD.as_millis() {
+        return refused(format!(
+            "a start can be scheduled at most {} h ahead",
+            MAX_SCHEDULE_AHEAD.as_secs() / 3600
+        ));
+    }
+    Ok(())
+}
+
 fn check_balance(spool: &Spool, grams: f32) -> Result<()> {
     if !spool.has_enough_for(grams) {
         return refused(format!(
@@ -1115,16 +1129,7 @@ impl PrintService for PrintManager {
         if !self.config.queue_automation {
             return refused("scheduled starts are disabled in the server config");
         }
-        let now = Ts::now();
-        if at.0 <= now.0 {
-            return refused("the scheduled time is in the past");
-        }
-        if at.0.saturating_sub(now.0) as i128 > MAX_SCHEDULE_AHEAD.as_millis() as i128 {
-            return refused(format!(
-                "a start can be scheduled at most {} h ahead",
-                MAX_SCHEDULE_AHEAD.as_secs() / 3600
-            ));
-        }
+        validate_schedule_time(at, Ts::now())?;
         let device_id = self.get(id).await?.device_id;
         let device = self
             .devices
@@ -1140,6 +1145,7 @@ impl PrintService for PrintManager {
         }
 
         let _g = self.cmd.lock().await;
+        validate_schedule_time(at, Ts::now())?;
         let request = self.get(id).await?;
         if self.bed_uses(&device_id) != uses || self.lock_state().active_on(&device_id).is_some() {
             return refused(

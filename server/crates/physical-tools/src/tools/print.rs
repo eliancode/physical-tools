@@ -71,7 +71,8 @@ impl Tool for QueueStatus {
     }
     fn description(&self) -> &str {
         "Show the shared print queue. Read-only. Returns `queue` (requests approved for printing, in the order \
-         they will print; `scheduled_for` marks a confirmed later start, `on_printer` that its file `printer_file` \
+         they will print; `position` is per printer, 1 = next; `scheduled_for` marks a confirmed later start, \
+         `on_printer` that its file `printer_file` \
          can be started on the printer's screen), `printing`, `printers`, `awaiting_review` (requests still \
          waiting for a person to look at them) and `now` (this machine's time, for `not_before`). The person \
          sees it as a card with a button to start the next print once the bed is clear. Pass a \

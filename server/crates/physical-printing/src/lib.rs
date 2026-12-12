@@ -44,7 +44,9 @@ mod testutil;
 
 pub use agent::AgentPrintPort;
 pub use analyzer::{GcodeAnalyzer, StockAnalyzer};
-pub use manager::{DEFAULT_REVIEW_MAX_AGE, MAX_SCHEDULE_AHEAD, PrintConfig, PrintManager};
+pub use manager::{
+    DEFAULT_REVIEW_MAX_AGE, MAX_SCHEDULE_AHEAD, PrintConfig, PrintManager, validate_schedule_time,
+};
 pub use watcher::Watchers;
 
 use async_trait::async_trait;

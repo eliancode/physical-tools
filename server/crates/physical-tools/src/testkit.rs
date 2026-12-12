@@ -183,6 +183,7 @@ pub struct FakePrintService {
     /// `start_next:<device>`, `add_spool`, `load_spool`, `remove_spool`.
     pub calls: Mutex<Vec<String>>,
     pub refuse_with: Mutex<Option<String>>,
+    pub refuse_schedule_with: Mutex<Option<String>>,
     pub cancel_reason: Mutex<Option<String>>,
 }
 
@@ -389,6 +390,9 @@ impl PrintService for FakePrintService {
         self.record(format!(
             "schedule_start:{id}:bed={bed_clear}:filament={filament_loaded}"
         ));
+        if let Some(why) = self.refuse_schedule_with.lock().unwrap().clone() {
+            return Err(PrintError::Refused(why));
+        }
         let device_id = self.with_request(id, |r| r.device_id.clone())?;
         let start = ScheduledStart {
             device_id,

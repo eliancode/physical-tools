@@ -6,6 +6,7 @@ use physical_printing::{PrintError, PrintService};
 use physical_types::Ts;
 use physical_types::printing::PrintRequest;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::time::Duration;
 
 /// How long to wait for a printer's status before calling it unreachable.
@@ -43,19 +44,26 @@ pub(crate) fn request_view(r: &PrintRequest) -> Value {
     })
 }
 
+/// Keep the shared queue order, but count each printer's line separately (1 = next).
+pub(crate) fn places(queue: &[PrintRequest]) -> impl Iterator<Item = (&PrintRequest, usize)> {
+    let mut count = HashMap::new();
+    queue.iter().map(move |r| {
+        let n = count.entry(&r.device_id).or_insert(0);
+        *n += 1;
+        (r, *n)
+    })
+}
+
 /// `now`, the printers, what is printing, the queue in print order, scheduled starts and what awaits review.
 pub(crate) async fn snapshot(
     printing: &dyn PrintService,
     devices: &dyn DeviceLookup,
 ) -> Result<Value, PrintError> {
     let view = printing.queue().await?;
-    let queue: Vec<Value> = view
-        .queue
-        .iter()
-        .enumerate()
-        .map(|(i, r)| {
+    let queue: Vec<Value> = places(&view.queue)
+        .map(|(r, position)| {
             let mut v = request_view(r);
-            v["position"] = json!(i + 1);
+            v["position"] = json!(position);
             v["printer_file"] = json!(r.printer_file());
             v["on_printer"] = json!(view.on_printer.contains(&r.id));
             if let Some(s) = view.scheduled.iter().find(|s| s.request_id == r.id) {
