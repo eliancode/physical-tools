@@ -129,6 +129,23 @@ class Viewer(unittest.TestCase):
         )
         self.assertEqual(self.posts, [])
 
+    def test_live_host_appearance_preserves_the_open_schedule(self):
+        self.result("queue")
+        expect(self.app.locator("#status")).to_have_text("Live")
+        self.app.locator(".job .action").first.click()
+        self.app.get_by_role("button", name="Later").click()
+        time = self.app.get_by_label("Do not print before")
+        time.fill("21:05")
+        self.page.evaluate(
+            """notify('host-context-changed', {theme: 'dark', styles: {variables: {
+              '--font-sans': 'monospace', '--color-background-primary': '#101020'
+            }}})"""
+        )
+        expect(self.app.get_by_role("heading", name="Print queue")).to_have_css("font-family", "monospace")
+        expect(self.app.locator("body")).to_have_css("background-color", "rgb(16, 16, 32)")
+        expect(time).to_have_value("21:05")
+        self.assertEqual(self.posts, [])
+
     def test_scheduling_is_local_to_one_job_and_requires_confirmation(self):
         self.result("queue")
         expect(self.app.locator("#status")).to_have_text("Live")
