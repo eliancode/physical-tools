@@ -94,7 +94,7 @@ for img in "$ORCA_DIR"/OrcaSlicer*.AppImage; do
   if [ -f "$img" ]; then ORCA_BIN="$img"; fi
 done
 
-for tool in jq uv cargo curl systemctl; do
+for tool in jq uv cargo curl systemctl git python3 flock; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     if [ "$tool" = jq ]; then die "jq is required to merge ~/.claude/settings.json (install it, e.g. pacman -S jq)"; fi
     echo "install.sh: note: $tool is not on PATH; the step that needs it will fail" >&2
@@ -102,6 +102,11 @@ for tool in jq uv cargo curl systemctl; do
 done
 
 [ "$DRY" -eq 1 ] && echo "DRY RUN: nothing will be changed. Read-only checks still run."
+if [ "$DRY" -eq 0 ]; then
+  mkdir -p "$DATA_DIR"
+  exec 9>"$DATA_DIR/update.lock"
+  flock -n 9 || die "another install or update is running"
+fi
 
 # ---- a. binary -------------------------------------------------------------------------------------------------------
 step "a. Build the server (release) and install it to $BIN_DIR/physical-server"
@@ -112,6 +117,7 @@ if [ "$DRY" -eq 1 ]; then
 else
   (cd "$HERE" && cargo build --release -p physical-server)
   TARGET_DIR="${CARGO_TARGET_DIR:-$HERE/target}"
+  echo unknown > "$DATA_DIR/installed-revision"
   install -Dm755 "$TARGET_DIR/release/physical-server" "$BIN_DIR/physical-server"
   say "installed $BIN_DIR/physical-server"
 fi
@@ -203,6 +209,11 @@ fi
 
 # ---- d. systemd user unit --------------------------------------------------------------------------------------------
 step "d. Install the systemd user unit to $UNIT_DIR/$UNIT, then daemon-reload"
+run install -Dm755 "$HERE/deploy/physical-update" "$BIN_DIR/physical-update"
+for file in physical-update.service physical-update.timer; do
+  run install -Dm644 "$HERE/deploy/$file" "$UNIT_DIR/$file"
+done
+say "Update with physical-update; opt into hourly checks with physical-update --auto on"
 if [ "$DRY" -eq 1 ]; then
   say "[dry-run] would install $HERE/deploy/physical-server.service to $UNIT_DIR/$UNIT (mode 644)"
   say "[dry-run] would run: systemctl --user daemon-reload"
@@ -313,4 +324,6 @@ fi
 if [ "$DRY" -eq 1 ]; then
   echo
   echo "DRY RUN finished. Nothing was changed."
+elif git -C "$HERE" diff --quiet HEAD -- . && revision="$(git -C "$HERE" rev-parse HEAD)"; then
+  echo "$revision" > "$DATA_DIR/installed-revision"
 fi

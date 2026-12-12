@@ -95,6 +95,9 @@ You'll need Linux with systemd, Rust, [uv](https://docs.astral.sh/uv/), `jq` and
 2. In **T3 Code → Settings → MCP servers**, add `physical` at `http://127.0.0.1:7878/mcp`.
 3. Try a read-only request: **“What's on the printer, and how much filament is left?”**
 
+**Updates.** Run `physical-update` for the latest release, or `physical-update --track dev` to follow `main`.
+Enable [hourly updates when idle](server/docs/install.md#updates) with `physical-update --auto on`.
+
 **Approvals.** The installer adds a Claude Code hook that asks before each queue, start, cancel or camera call.
 This is verified with Claude Code in T3 Code. Check other clients before enabling print control. The local HTTP API
 has no authentication. [Read the safety limits](docs/safety.md#what-this-does-not-protect-against).

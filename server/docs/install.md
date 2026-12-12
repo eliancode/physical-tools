@@ -34,6 +34,33 @@ mode is on. The file is parsed, not sourced, and the code is copied into its own
 
 Logs: `journalctl --user -u physical-server -f`. Remove with `deploy/uninstall.sh` (keeps config, data and settings).
 
+## Updates
+
+The installer copies `physical-update` to `~/.local/bin`. It needs Python 3.11+, Git, the original build
+tools and systemd with cgroup v2. Run it as your normal user, from any directory:
+
+    physical-update --check          # compare installed and upstream commits
+    physical-update                  # install the latest on the remembered track
+    physical-update --track dev      # follow the latest commit on main
+    physical-update --track release  # return to numbered releases (default)
+    physical-update --auto on        # check after login and hourly, even without a terminal
+    physical-update --auto off       # manual updates only (default)
+
+The track lives in `~/.config/physical-tools/update-track`. Releases use the highest numeric `vX.Y.Z`
+Git tag, ignoring prereleases. The first release is `v0.0.1` (`678b578`), before the updater existed;
+switching back to it keeps the updater. Switching tracks can downgrade the installed server.
+`dev` trusts every commit on upstream `main` to run code as your user.
+
+Only a changed commit triggers a build, in a temporary checkout with a shared Cargo cache under
+`~/.cache/physical-tools`. The updater checks the service before building and again before stopping it.
+Active or scheduled prints, busy printers and worker processes defer the update. Stored queue entries
+and offline printers do not block it. A stopped or unreachable server is not updated. A failed health
+check restores the previous files and restarts the service. Updates leave printer configuration,
+Claude settings and your checkout alone. See `journalctl --user -u physical-update.service`.
+
+Optional on Omarchy: run `omarchy hook install post-update deploy/physical-tools.hook` from `server/`
+to trigger the same background check after a system update. It only runs when auto updates are enabled.
+
 ## Connect Claude Code and T3 Code
 
 In T3 Code: Settings → MCP servers, add `physical` with the URL `http://127.0.0.1:7878/mcp` for the whole environment.
