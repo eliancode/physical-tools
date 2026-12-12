@@ -19,8 +19,12 @@ Thanks for helping. This project moves real machines, so changes are reviewed wi
 
 ## Workflow
 
-Work on a branch from the latest `main` and open a pull request against `main`. Keep related work in a few meaningful
-commits. Rebase or merge the latest `main` before you open the PR.
+All changes, including agent-written ones, go through a pull request against `main`.
+
+1. Branch from the latest `main` and group related changes into a few meaningful commits.
+2. If `main` has moved, rebase onto it or merge it into your branch.
+3. Push your branch and open a PR for review. If you use T3 Code, link the PR to the thread so you can follow checks
+   and review feedback there.
 
 ## Development setup
 
