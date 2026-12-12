@@ -25,7 +25,7 @@ const CACHE_FILES: usize = 4;
 pub fn viewer_resource(server_url: &str, card_token: &str) -> McpResource {
     McpResource {
         uri: super::VIEWER_URI.to_string(),
-        name: "Model and G-code viewer".to_string(),
+        name: "Physical tools workbench".to_string(),
         mime_type: "text/html;profile=mcp-app".to_string(),
         text: include_str!("../../../../apps/viewer.html")
             .replace("__VIEWER_DATA_URL__", &format!("{server_url}/viewer/data"))

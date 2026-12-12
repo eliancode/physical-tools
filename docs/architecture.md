@@ -11,9 +11,8 @@ offers physical work as MCP tools, a briefing that tells agents how to use them,
 
 Consequences:
 
-- **No UI of our own.** Every feature is a tool that answers in chat. Filament tracking is `add_spool` and
-  `list_filament`; the queue is `queue_status`; a print request is a structured result. The only graphics are the
-  viewer for models, G-code and the queue, shipped as an MCP App so the harness renders it under the tool call.
+- **No separate dashboard.** Every feature is a tool that answers in chat. One MCP App renders models, G-code,
+  printer and filament snapshots, and the live queue under the relevant tool calls. Only the 3D views load three.js.
 - **No hosted pages.** The viewer pulls its data through an app-only tool (`preview_data`), which also works from
   another device. T3 Code refuses that once the thread's session has stopped, so the viewer then fetches the same pages
   from `GET /viewer/data` on the listen address. The queue card reads and starts through `/viewer/queue` the same way

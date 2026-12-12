@@ -1,6 +1,6 @@
 //! Read-only device tools: printers, their live status, and filament.
 
-use super::{ToolDeps, failed, parse_input};
+use super::{ToolDeps, failed, parse_input, viewer_meta};
 use crate::{Tool, ToolContext, ToolError};
 use async_trait::async_trait;
 use base64::Engine;
@@ -93,11 +93,15 @@ impl Tool for ListDevices {
     fn annotations(&self) -> Option<Value> {
         Some(json!({"readOnlyHint": true}))
     }
+    fn meta(&self) -> Option<Value> {
+        Some(viewer_meta())
+    }
     async fn call(&self, _ctx: &ToolContext, _input: Value) -> Result<Value, ToolError> {
         let spools = spools_or_empty(&*self.printing).await;
         let devs = self.devices.list();
         let views = join_all(devs.iter().map(|d| device_view(d, &spools, false))).await;
         Ok(json!({
+            "viewer": {"kind": "printer"},
             "count": views.len(),
             "devices": views,
             "note": if views.is_empty() { "No printers are registered. Tell the person; you cannot file a print request without one." } else { "" },
@@ -155,6 +159,9 @@ impl Tool for PrinterStatus {
     fn annotations(&self) -> Option<Value> {
         Some(json!({"readOnlyHint": true}))
     }
+    fn meta(&self) -> Option<Value> {
+        Some(viewer_meta())
+    }
     async fn call(&self, _ctx: &ToolContext, input: Value) -> Result<Value, ToolError> {
         let input: StatusInput = parse_input(self.name(), input)?;
         let dev = pick_device(
@@ -163,7 +170,9 @@ impl Tool for PrinterStatus {
             "there is no status to read",
         )?;
         let spools = spools_or_empty(&*self.printing).await;
-        Ok(device_view(&dev, &spools, true).await)
+        let mut view = device_view(&dev, &spools, true).await;
+        view["viewer"] = json!({"kind": "printer"});
+        Ok(view)
     }
 }
 
@@ -311,12 +320,15 @@ impl Tool for ListFilament {
     fn annotations(&self) -> Option<Value> {
         Some(json!({"readOnlyHint": true}))
     }
+    fn meta(&self) -> Option<Value> {
+        Some(viewer_meta())
+    }
     async fn call(&self, _ctx: &ToolContext, _input: Value) -> Result<Value, ToolError> {
         let spools = self
             .printing
             .spools()
             .await
             .map_err(|e| failed("Could not read the filament list", e))?;
-        Ok(json!({"count": spools.len(), "spools": spools}))
+        Ok(json!({"count": spools.len(), "spools": spools, "viewer": {"kind": "filament"}}))
     }
 }
