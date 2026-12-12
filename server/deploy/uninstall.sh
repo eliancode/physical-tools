@@ -13,20 +13,21 @@ if [ -d "$HOME/.local/share/physical-tools" ]; then
   exec 9>"$HOME/.local/share/physical-tools/update.lock"
   flock -n 9 || { echo "Update in progress; retry uninstall when it finishes." >&2; exit 1; }
 fi
-echo "==> Disable automatic updates"
+echo "Physical tools / Uninstall"
+echo "[1/4]  Disable automatic updates"
 systemctl --user disable --now physical-update.timer 2>/dev/null || true
 hook="$HOME/.config/omarchy/hooks/post-update.d/physical-tools.hook"
 if cmp -s "$hook" "$(dirname "$0")/physical-tools.hook"; then rm -f "$hook"; fi
 rm -f "$CONF_BASE/systemd/user/physical-update."{timer,service} "$HOME/.local/bin/physical-update"
 
-echo "==> Stop and disable $UNIT"
+echo "[2/4]  Stop and disable $UNIT"
 if systemctl --user cat "$UNIT" >/dev/null 2>&1; then
   systemctl --user disable --now "$UNIT" || true
 else
   echo "    unit not loaded: nothing to stop"
 fi
 
-echo "==> Remove the unit file and reload systemd"
+echo "[3/4]  Remove the unit file and reload systemd"
 if [ -e "$UNIT_FILE" ]; then
   rm -f "$UNIT_FILE"
   echo "    removed $UNIT_FILE"
@@ -34,7 +35,7 @@ fi
 systemctl --user daemon-reload || true
 systemctl --user reset-failed "$UNIT" 2>/dev/null || true
 
-echo "==> Remove the binary"
+echo "[4/4]  Remove the binary"
 if [ -e "$BIN" ]; then
   rm -f "$BIN"
   echo "    removed $BIN"
@@ -43,7 +44,7 @@ else
 fi
 
 echo
-echo "Kept (remove by hand if you really want them gone):"
+echo "Kept for later use:"
 echo "    $CONF_BASE/physical-tools/server.toml and cc2.access_code"
 echo "    $HOME/.local/share/physical-tools (events, blobs, slicer work)"
 echo "    $HOME/.claude/settings.json and hooks/physical-ask-print.sh (the print ask hook)"

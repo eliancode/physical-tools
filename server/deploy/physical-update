@@ -152,15 +152,19 @@ def update(args):
         preference.write_text(track + "\n")
     if args.auto:
         systemctl("enable" if args.auto == "on" else "disable", "--now", TIMER)
+        print(f"Hourly updates: {args.auto}")
         if not args.track and not args.check:
             return
     revision = marker.read_text().strip() if marker.exists() else "unknown"
     name, sha = latest(track)
-    print(f"{track}: installed {revision[:12]}, latest {name} {sha[:12]}", flush=True)
+    print(f"Physical tools / Updates  ({track})\n"
+          f"  Installed  {revision[:12]}\n"
+          f"  Latest     {sha[:12]}  {name}", flush=True)
     if args.check or revision == sha:
+        print("Up to date." if revision == sha else "Update available. Run physical-update to install.")
         return
     if not idle():
-        print("Busy; update deferred.")
+        print("Update deferred. The service is busy; try again when idle.")
         return
     CACHE.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=CACHE) as folder:
@@ -176,7 +180,7 @@ def update(args):
             marker.write_text(sha + "\n")
             print(f"Installed {name} {sha[:12]}")
         else:
-            print("Busy after build; update deferred.")
+            print("Update deferred. The service became busy during the build.")
 
 
 def main():

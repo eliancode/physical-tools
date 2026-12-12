@@ -13,14 +13,14 @@ input="$(cat)"
 tool="$(jq -r '.tool_name // ""' <<<"$input" 2>/dev/null || true)"
 not_before="$(jq -r '.tool_input.not_before // ""' <<<"$input" 2>/dev/null || true)"
 case "$tool" in
-  *queue_print) reason="Add this print to the queue? Nothing starts until you say the bed is clear." ;;
+  *queue_print) reason="Add this job to the queue? This reserves a place without starting the printer." ;;
   *start_print)
-    reason="Start this print? Approving confirms the bed is clear and the filament is loaded."
+    reason="Print now? Approve only if the bed is clear and the correct filament is loaded."
     if [ -n "$not_before" ]; then
-      reason="Start this print by itself at $not_before? Approving confirms the bed is clear and stays clear until then, and the filament is loaded."
+      reason="Schedule an automatic start for $not_before? Approve only if the correct filament is loaded and the bed is clear and will stay clear until then."
     fi ;;
-  *cancel_print) reason="Cancel the running print?" ;;
-  *printer_snapshot) reason="Take a photo with the printer camera? It shows the inside of the printer." ;;
+  *cancel_print) reason="Cancel this job? This stops a running print or removes a waiting job from the queue." ;;
+  *printer_snapshot) reason="Take a photo inside the printer? The camera image will be shared in this chat." ;;
   *) exit 0 ;;
 esac
 jq -nc --arg r "$reason" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: $r}}'

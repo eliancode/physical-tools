@@ -5,8 +5,30 @@ use crate::checks::{self, Level};
 use crate::config::{self, DEFAULT_LISTEN};
 use anyhow::Context;
 use physical_types::api::Health;
+use std::io::{IsTerminal, stdout};
 use std::path::Path;
 use std::time::Duration;
+
+// Keep reports legible when redirected or read without colour.
+fn styled(text: &str, style: &str) -> String {
+    if stdout().is_terminal()
+        && std::env::var_os("NO_COLOR").is_none()
+        && !std::env::var("TERM").is_ok_and(|t| t == "dumb")
+    {
+        format!("\x1b[{style}m{text}\x1b[0m")
+    } else {
+        text.to_string()
+    }
+}
+
+fn line(level: Level, name: &str, detail: &str) {
+    let badge = match level {
+        Level::Ok => styled(" OK ", "1;32"),
+        Level::Warn => styled("WARN", "1;33"),
+        Level::Fail => styled("FAIL", "1;31"),
+    };
+    println!("  {badge}  {name:<13}  {detail}");
+}
 
 /// Ask a running server for `GET /health` and print a short summary. `true` when it is healthy.
 pub async fn health(url: Option<String>, config_path: Option<&Path>) -> anyhow::Result<bool> {
@@ -20,6 +42,7 @@ pub async fn health(url: Option<String>, config_path: Option<&Path>) -> anyhow::
             format!("http://{listen}/health")
         }
     };
+    println!("{}  {url}", styled("Physical tools / Health", "1"));
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
         .build()
@@ -27,8 +50,7 @@ pub async fn health(url: Option<String>, config_path: Option<&Path>) -> anyhow::
     let resp = match client.get(&url).send().await {
         Ok(r) => r,
         Err(e) => {
-            println!("server   DOWN  {url}");
-            println!("         {}", short_reason(&e));
+            line(Level::Fail, "Server", short_reason(&e));
             return Ok(false);
         }
     };
@@ -36,57 +58,59 @@ pub async fn health(url: Option<String>, config_path: Option<&Path>) -> anyhow::
     let h: Health = match resp.json().await {
         Ok(h) => h,
         Err(_) => {
-            println!("server   ERROR {url} answered {status}, which is not a health report");
+            line(
+                Level::Fail,
+                "Server",
+                &format!("{status} is not a health report. Check the endpoint."),
+            );
             return Ok(false);
         }
     };
-    print_health(&url, &h);
-    Ok(h.ok && status.is_success())
+    let ok = h.ok && status.is_success();
+    print_health(ok, &h);
+    Ok(ok)
 }
 
-fn short_reason(e: &reqwest::Error) -> String {
+fn short_reason(e: &reqwest::Error) -> &'static str {
     if e.is_connect() {
-        "connection refused: is the server running? (`systemctl --user status physical-server`)"
-            .into()
+        "Connection refused. Check: systemctl --user status physical-server"
     } else if e.is_timeout() {
-        "no answer within 5 seconds".into()
+        "No response within 5 seconds."
     } else {
-        "request failed".into()
+        "Health request failed."
     }
 }
 
-fn print_health(url: &str, h: &Health) {
-    let verdict = if h.ok { "OK" } else { "FAILING" };
-    println!(
-        "server   {verdict}  v{}  up {}  {url}",
-        h.server_version,
-        uptime(h.uptime_s)
+fn print_health(ok: bool, h: &Health) {
+    line(
+        if ok { Level::Ok } else { Level::Fail },
+        "Server",
+        &format!("v{}  /  up {}", h.server_version, uptime(h.uptime_s)),
     );
-    println!("log      event seq {}", h.event_seq);
+    println!("        Event log      sequence {}", h.event_seq);
     println!(
-        "queue    print requests waiting for review: {}",
+        "        Disk free      {}",
+        h.disk_free_bytes
+            .map(gib)
+            .unwrap_or_else(|| "unknown".into())
+    );
+    println!(
+        "        Print queue    {} awaiting review",
         h.print_requests_waiting
     );
-    match h.disk_free_bytes {
-        Some(b) => println!("disk     {} free", gib(b)),
-        None => println!("disk     free space unknown"),
-    }
     if h.devices.is_empty() {
-        println!("devices  none configured");
+        println!("        Printers       None configured");
     }
     for d in &h.devices {
-        let state = if d.reachable {
-            "reachable"
+        let (level, state) = if d.reachable {
+            (Level::Ok, "reachable")
         } else {
-            "UNREACHABLE"
+            (Level::Warn, "unreachable")
         };
-        println!("device   {}  {state}", d.name);
-    }
-    if h.warnings.is_empty() {
-        println!("warnings none");
+        line(level, "Printer", &format!("{}  /  {state}", d.name));
     }
     for w in &h.warnings {
-        println!("warning  {w}");
+        line(Level::Warn, "Setup", w);
     }
 }
 
@@ -107,75 +131,67 @@ fn gib(bytes: u64) -> String {
 
 /// Check the config, the data directory and the tools the server shells out to. `true` when nothing is FAIL.
 pub fn doctor(config_path: Option<&Path>) -> anyhow::Result<bool> {
+    println!("{}", styled("Physical tools / Setup", "1"));
     let loaded = match config::load(config_path) {
         Ok(l) => l,
         Err(e) => {
-            println!("FAIL  config  {e:#}");
+            line(Level::Fail, "Config", &format!("{e:#}"));
             return Ok(false);
         }
     };
     let cfg = &loaded.config;
-    let mut ok = true;
-    let line = |level: &str, name: &str, detail: &str| {
-        println!("{level:<5} {name:<10} {detail}");
-    };
-
+    let mut failures = 0;
+    let mut warnings = 0;
     if loaded.from_file {
-        line("ok", "config", &loaded.path.display().to_string());
+        line(Level::Ok, "Config", &loaded.path.display().to_string());
     } else {
         line(
-            "ok",
-            "config",
-            &format!("no file at {}; defaults", loaded.path.display()),
+            Level::Ok,
+            "Config",
+            &format!("Using defaults (no file at {})", loaded.path.display()),
         );
     }
-    line(
-        "ok",
-        "listen",
-        &format!("{} (loopback; never 0.0.0.0)", cfg.listen),
-    );
-    line(
-        "ok",
-        "tailscale",
-        if cfg.tailscale {
-            "tailscale = true: will also bind the tailnet address"
-        } else {
-            "off"
-        },
-    );
+    line(Level::Ok, "Listen", &format!("{} (loopback)", cfg.listen));
     match checks::data_dir_writable(&cfg.data_dir) {
         Ok(()) => line(
-            "ok",
-            "data dir",
+            Level::Ok,
+            "Data",
             &format!("{} is writable", cfg.data_dir.display()),
         ),
         Err(e) => {
-            ok = false;
-            line("FAIL", "data dir", &e);
+            failures += 1;
+            line(Level::Fail, "Data", &e);
         }
     }
-    for c in checks::tools(cfg) {
-        let level = match c.level {
-            Level::Ok => "ok",
-            Level::Warn => "warn",
-            Level::Fail => {
-                ok = false;
-                "FAIL"
-            }
-        };
-        line(level, c.name, &c.detail);
-    }
     line(
-        "ok",
-        "devices",
+        Level::Ok,
+        "Devices",
         &format!(
-            "{} configured, {} plugin driver(s)",
+            "{} configured, {} plugin drivers",
             cfg.devices.len(),
             cfg.plugins.len()
         ),
     );
-    line("ok", "permissions", &format_permissions(cfg));
-    Ok(ok)
+    line(Level::Ok, "Permissions", &format_permissions(cfg));
+    println!("\n{}", styled("Tools and paths", "1"));
+    for c in checks::tools(cfg) {
+        match c.level {
+            Level::Ok => {}
+            Level::Warn => warnings += 1,
+            Level::Fail => failures += 1,
+        }
+        line(c.level, c.name, &c.detail);
+    }
+    let summary = if failures > 0 {
+        styled("Setup needs attention", "1;31")
+    } else if warnings > 0 {
+        styled("Ready with warnings", "1;33")
+    } else {
+        styled("All checks passed", "1;32")
+    };
+    let warning_label = if warnings == 1 { "warning" } else { "warnings" };
+    println!("\n{summary}  /  {failures} failed, {warnings} {warning_label}");
+    Ok(failures == 0)
 }
 
 fn format_permissions(cfg: &config::Config) -> String {
