@@ -26,5 +26,6 @@ Keep a separate entry for each distinct pitch, even when several cuts share a su
 
 - **Helix** (rejected before printing). Six winding ribs grow into a lightweight black pen stand in time-lapse.
   Changing a planter into a pen holder still repeats the spiral silhouette.
-- **My cursor left the screen** (in development). A pointer disappears on a click. Cut to the printer's own
-  time-lapse as the same arrow takes shape upright on the bed. End on the real object and its filament cost.
+- **My cursor left the screen** (finished, `my-cursor-left-the-screen.mp4`). A desktop pointer clicks Print
+  and drops through the wallpaper. The printer's time-lapse shows the arrow standing up, layer by layer.
+  A white outline traces the real print, then the cursor clicks the project link. Estimated PLA: 4.73 g.
