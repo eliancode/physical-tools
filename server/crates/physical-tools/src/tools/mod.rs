@@ -29,7 +29,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 pub use cad::CadConfig;
-pub use preview::viewer_resource;
+pub use preview::ViewerApp;
 
 /// What the tools need from the rest of the server.
 #[derive(Clone)]

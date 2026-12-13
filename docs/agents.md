@@ -134,4 +134,18 @@ the measurements behind each result. The viewer loads three.js from a CDN and pa
 app-only `preview_data` tool, and from `GET /viewer/data` on this server when the thread that made the view has stopped
 (T3 Code then refuses tool calls; this fallback needs a browser on the same machine); tool results are compact (pages of about 175 KB, not the whole file).
 
+**Cards update themselves.** T3 Code saves a card's HTML with the message, so without help a card would stay as it was
+on the day it was made. What it saves is therefore a small shell (`server/apps/card.html`) with the workbench
+(`viewer.html`) inside. The shell asks this server for the current workbench (`GET /viewer/app`) when the card opens
+and every 30 s while it is visible, and swaps it in. A card you are using (it has the keyboard focus) waits until you
+click elsewhere. If the server is out of reach, the saved copy shows. This has three consequences for whoever changes
+the workbench:
+
+- It gets tool results that older servers made, so keep reading their fields.
+- The shell itself and a card's CSP can never be changed in saved cards. Keep `/viewer/app` and the token placeholder
+  working, and expect a newly needed host to be blocked in old cards.
+- The shell swaps an inner frame instead of reloading, because T3 Code closes a card whose document loads twice.
+
+Cards from before the shell existed (up to 2026-12-13) do not update; ask to see the queue again to get a new one.
+
 Where the host does not support MCP Apps the tools still return everything as text and structured content.

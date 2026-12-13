@@ -9,7 +9,7 @@
 //! Resources are static: the server passes them to [`mcp_router`] at start-up.
 //!
 //! `GET /viewer/data` serves the pages of `preview_data` straight to the viewer app, for when its host cannot call
-//! tools. It is the only route a web page may read (CORS), and a file is named by its sha256.
+//! tools. Any web page may read it (CORS), and a file is named by its sha256.
 //!
 //! A POST to `/mcp` must say `Content-Type: application/json`. A web page can only send that after a CORS preflight,
 //! which `/mcp` never grants, so no page (the viewer included) can call tools behind the harness's back.

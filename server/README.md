@@ -41,7 +41,7 @@ dir (default `~/.local/share/physical-tools/`), one JSON object per line. Why:
 
 Other parts: `briefing.md` (what an agent reads before physical work, via the `physical_briefing` tool),
 `instructions.md` (the short MCP `instructions` every session with the server carries), `apps/viewer.html` (the
-workbench for models, layers, printer status, filament and the queue, an MCP App at `ui://physical/viewer`),
+workbench for models, layers, printer status, filament and the queue, an MCP App at `ui://physical/viewer`), `apps/card.html` (the shell a chat saves, which keeps the workbench current),
 `workers/cad/` (the build123d CAD worker).
 
 Run `uv run --with playwright python apps/test_viewer.py` with Chromium on `PATH` to check the embedded app. The

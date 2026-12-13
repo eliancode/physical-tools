@@ -92,6 +92,12 @@ A shutdown closes open streams with `1001`.
 `GET /viewer/data?kind=model|gcode&sha256=<hash>&page=<n>` returns one page of geometry for the viewer app (the same as
 the `preview_data` tool), with `Access-Control-Allow-Origin: *`; `404` for an unknown file or page.
 
+## `/viewer/app`
+
+`GET /viewer/app?have=<version>` returns the current workbench for a card saved in a chat, `{app: "physical-viewer",
+version, html}`, or `204` when `have` is that version. `Access-Control-Allow-Origin: *`, so `html` has a placeholder
+where the card puts its token. Saved cards depend on this route: add fields if needed, but do not change it.
+
 ## `/mcp`
 
 A POST without `Content-Type: application/json` is `415`, so a web page cannot call tools.
@@ -116,4 +122,4 @@ Tools (registered in `crates/physical-tools/src/tools/mod.rs`): `physical_briefi
 runs. Tools take absolute paths inside the `roots` folders only.
 
 Resources: `resources/list` and `resources/read` serve `ui://physical/viewer` (the 3D viewer and queue-card MCP App,
-from `apps/viewer.html`). Viewer tools carry `_meta.ui.resourceUri = "ui://physical/viewer"`.
+from `apps/viewer.html` in the shell `apps/card.html`). Viewer tools carry `_meta.ui.resourceUri = "ui://physical/viewer"`.

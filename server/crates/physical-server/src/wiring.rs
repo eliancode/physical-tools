@@ -12,7 +12,7 @@ use physical_device_cc2::Cc2Driver;
 use physical_printing::{PrintConfig, PrintManager, StockAnalyzer};
 use physical_store::Store;
 use physical_tools::{
-    McpResource, ToolContext, ToolDeps, card_router, mcp_router, standard_registry, viewer_resource,
+    ToolContext, ToolDeps, ViewerApp, card_router, mcp_router, standard_registry,
 };
 use physical_types::StreamId;
 use physical_types::event::Event;
@@ -145,16 +145,14 @@ pub async fn build_app(config: &Config) -> anyhow::Result<App> {
     } else {
         String::new()
     };
-    let resources: Vec<McpResource> = vec![viewer_resource(
-        &format!("http://{}", config.listen),
-        &card_token,
-    )];
+    let viewer = ViewerApp::new(&format!("http://{}", config.listen));
     let mut mcp = mcp_router(
         tools,
         tool_context(config),
         INSTRUCTIONS.to_string(),
-        resources,
-    );
+        vec![viewer.resource(&card_token)],
+    )
+    .merge(viewer.router());
     if may_start {
         mcp = mcp.merge(card_router(printing.clone(), registry.clone(), &card_token));
     }

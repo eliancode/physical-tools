@@ -43,6 +43,9 @@ keeps them from being a way around the prompt:
 - The card's routes (`/viewer/queue/...`) need a token that the server writes into the viewer app's HTML. It is never
   in a tool result, so the model does not see it, and a web page cannot read it. A program on your machine that goes
   looking can find it, which is the same limit as the unauthenticated HTTP API (below).
+- Cards load their current page from `GET /viewer/app`, which any web page may read, so the token is not in that
+  answer: the saved card fills in its own. A card runs what that address returns inside the chat's sandbox, so it
+  trusts whatever program listens there, as it already does when it sends the token.
 - The notification names one print and is void if the printer has been used since it was shown. Only the button
   counts, not a click on the notification.
 - A later start ("not before 7:00") is for one request and one clear bed: it is dropped if the printer starts anything
