@@ -51,19 +51,38 @@ def latest(track):
     return releases[max(releases)]
 
 
-def api(path):
+def config():
     with (CONF / "server.toml").open("rb") as file:
-        listen = tomllib.load(file).get("listen", "127.0.0.1:7878")
+        return tomllib.load(file)
+
+
+def api(path):
+    listen = config().get("listen", "127.0.0.1:7878")
     with urlopen(f"http://{listen}/{path}", timeout=6) as response:
         return json.load(response)
 
 
-def idle():
-    devices = api("v1/devices")["devices"]
-    if any(d["status"]["state"] not in ("idle", "finished", "offline") for d in devices):
-        return False
+def can_restart():
+    # A print runs on the printer itself, so a restart does not touch it. Its end must not fall into the
+    # restart though: the new process has not seen the progress and would mark the print failed.
+    printing, free = set(), set()
+    for device in api("v1/devices")["devices"]:
+        state = device["status"]["state"]
+        if state == "printing" and (device["status"]["remaining_s"] or 0) >= 300:
+            printing.add(device["info"]["id"])
+        elif state in ("idle", "finished"):
+            free.add(device["info"]["id"])
+        elif state != "offline":
+            return False
     queue = api("v1/queue")
-    if queue["active"] != [] or queue["scheduled"] != []:
+    if queue["scheduled"] != []:
+        return False
+    # An armed request is being sent to its printer; the server fails it on the next start.
+    if any(r["state"] != "running" or r["device_id"] not in printing for r in queue["active"]):
+        return False
+    # Where the server may start prints, it also uploads queued files to free printers in the background.
+    if "start_print" in config().get("permissions", {}).get("extra", []) and any(
+            r["device_id"] in free and r["id"] not in queue["on_printer"] for r in queue["queue"]):
         return False
     # CAD, slicer and callback subprocesses share the user service's cgroup.
     group = output("systemctl", "--user", "show", SERVER, "-p", "ControlGroup", "--value")
@@ -118,7 +137,7 @@ def install(server, binary, tmp):
 def activate(files, tmp, cad, env):
     for dest in files:
         shutil.copy2(dest, tmp / dest.name)
-    if not idle():
+    if not can_restart():
         return False
 
     old_env = env / "previous"
@@ -163,8 +182,8 @@ def update(args):
     if args.check or revision == sha:
         print("Up to date." if revision == sha else "Update available. Run physical-update to install.")
         return
-    if not idle():
-        print("Update deferred. The service is busy; try again when idle.")
+    if not can_restart():
+        print("Update deferred. A restart could interrupt something now; try again later.")
         return
     CACHE.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=CACHE) as folder:
@@ -180,7 +199,7 @@ def update(args):
             marker.write_text(sha + "\n")
             print(f"Installed {name} {sha[:12]}")
         else:
-            print("Update deferred. The service became busy during the build.")
+            print("Update deferred. A restart became unsafe during the build.")
 
 
 def main():

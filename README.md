@@ -97,7 +97,7 @@ You'll need Linux with systemd, Rust, [uv](https://docs.astral.sh/uv/), `jq` and
 3. Try a read-only request: **“What's on the printer, and how much filament is left?”**
 
 **Updates.** Run `physical-update` for the latest release, or `physical-update --track dev` to follow `main`.
-Enable [hourly updates when idle](server/docs/install.md#updates) with `physical-update --auto on`.
+Enable [hourly updates](server/docs/install.md#updates), which wait until a restart is safe, with `physical-update --auto on`.
 
 **Approvals.** The installer adds a Claude Code hook that asks before each queue, start, cancel or camera call.
 This is verified with Claude Code in T3 Code. Check other clients before enabling print control. The local HTTP API

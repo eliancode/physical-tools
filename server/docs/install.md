@@ -53,10 +53,21 @@ switching back to it keeps the updater. Switching tracks can downgrade the insta
 
 Only a changed commit triggers a build, in a temporary checkout with a shared Cargo cache under
 `~/.cache/physical-tools`. The updater checks the service before building and again before stopping it.
-Active or scheduled prints, busy printers and worker processes defer the update. Stored queue entries
-and offline printers do not block it. A stopped or unreachable server is not updated. A failed health
-check restores the previous files and restarts the service. Updates leave printer configuration,
-Claude settings and your checkout alone. See `journalctl --user -u physical-update.service`.
+
+A running print does not block an update: it runs on the printer, and the restart takes seconds. The
+printer must report `printing` with at least 5 minutes left, so that the print cannot end during the
+restart. These defer the update:
+
+- a print that is preparing, paused, close to its end or of unknown remaining time
+- a printer that is busy or in error, or unreachable during a print the server is following
+- a file being sent to a printer, including a queued one on its way to a free printer
+- a scheduled start
+- worker processes (CAD, slicer, print callbacks)
+
+Stored queue entries and offline printers without a print do not block it. A stopped or unreachable
+server is not updated. A failed health check restores the previous files and restarts the service.
+Updates leave printer configuration, Claude settings and your checkout alone. See
+`journalctl --user -u physical-update.service`.
 
 Optional on Omarchy: run `omarchy hook install post-update deploy/physical-tools.hook` from `server/`
 to trigger the same background check after a system update. It only runs when auto updates are enabled.
