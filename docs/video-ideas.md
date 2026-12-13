@@ -29,3 +29,5 @@ Keep a separate entry for each distinct pitch, even when several cuts share a su
 - **My cursor left the screen** (finished, `my-cursor-left-the-screen.mp4`). A desktop pointer clicks Print
   and drops through the wallpaper. The printer's time-lapse shows the arrow standing up, layer by layer.
   A white outline traces the real print, then the cursor clicks the project link. Estimated PLA: 4.73 g.
+  Desktop recut (finished, `cursor-desktop-cut.mp4`): the enlarged camera footage looked rough.
+  Four seconds of blue-tinted time-lapse now run beside a synchronized layer preview in a desktop window.
