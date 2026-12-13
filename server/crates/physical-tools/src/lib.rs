@@ -31,7 +31,7 @@ pub use callback::PrintCallbacks;
 pub use card::card_router;
 pub use mcp::{McpResource, mcp_router};
 pub use registry::ToolRegistry;
-pub use tools::{CadConfig, ToolDeps, standard_registry, viewer_resource};
+pub use tools::{CadConfig, ToolDeps, ViewerApp, standard_registry};
 
 /// Why a scheduled start was dropped when the person called it off. Anything else that drops one is news to them.
 pub const UNSCHEDULED_BY_PERSON: &str = "the person called it off";

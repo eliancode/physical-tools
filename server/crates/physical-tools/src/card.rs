@@ -32,7 +32,7 @@ struct Card {
 }
 
 /// The routes under `/viewer/queue`. Mount them only when the config lets this server start prints; `token` is the
-/// one given to [`crate::viewer_resource`] and must not be empty.
+/// one given to [`crate::ViewerApp::resource`] and must not be empty.
 pub fn card_router(
     printing: Arc<dyn PrintService>,
     devices: Arc<dyn DeviceLookup>,

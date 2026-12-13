@@ -8,6 +8,11 @@
 use super::parse_input;
 use crate::{McpResource, Tool, ToolContext, ToolError};
 use async_trait::async_trait;
+use axum::extract::{Query, State};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use physical_gcode::preview;
@@ -15,41 +20,97 @@ use physical_store::BlobStore;
 use physical_types::permissions::Capability;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 /// How many parsed files are kept.
 const CACHE_FILES: usize = 4;
 
-/// The viewer app as an MCP resource. It loads three.js from jsdelivr and may fetch its data from `server_url` (this
-/// server, `http://host:port`); its CSP must declare both. `card_token` lets the queue card read the queue and start
-/// prints (see [`crate::card_router`]); empty means the card only shows what the tool result said.
-pub fn viewer_resource(server_url: &str, card_token: &str) -> McpResource {
-    // Keep the typeface and its licence in the app, including for offline queue and status cards.
-    let geist = STANDARD.encode(include_bytes!("../../../../apps/fonts/geist-latin.woff2"));
-    McpResource {
-        uri: super::VIEWER_URI.to_string(),
-        name: "Physical tools workbench".to_string(),
-        mime_type: "text/html;profile=mcp-app".to_string(),
-        text: include_str!("../../../../apps/viewer.html")
+/// The workbench (`apps/viewer.html`) as this server has it now. It is served to any web page, so it has no card token
+/// in it: the card fills in its own.
+#[derive(Clone)]
+pub struct ViewerApp {
+    server_url: String,
+    html: Arc<str>,
+    /// Changes when `html` does.
+    version: Arc<str>,
+}
+
+impl ViewerApp {
+    /// `server_url` is this server (`http://host:port`), where the app fetches its data.
+    pub fn new(server_url: &str) -> Self {
+        // Keep the typeface and its licence in the app, including for offline queue and status cards.
+        let geist = STANDARD.encode(include_bytes!("../../../../apps/fonts/geist-latin.woff2"));
+        let html = include_str!("../../../../apps/viewer.html")
             .replace("__VIEWER_DATA_URL__", &format!("{server_url}/viewer/data"))
             .replace(
                 "__VIEWER_QUEUE_URL__",
                 &format!("{server_url}/viewer/queue"),
             )
-            .replace("__VIEWER_QUEUE_TOKEN__", card_token)
             .replace(
                 "__GEIST_LICENSE__",
                 include_str!("../../../../apps/fonts/Geist-OFL.txt"),
             )
-            .replace("__GEIST_WOFF2__", &geist),
-        meta: Some(json!({
-            "ui": {
-                "csp": {"resourceDomains": ["https://cdn.jsdelivr.net"], "connectDomains": [server_url]},
-                "prefersBorder": true
-            }
-        })),
+            .replace("__GEIST_WOFF2__", &geist);
+        Self {
+            server_url: server_url.to_string(),
+            version: hex::encode(Sha256::digest(&html)).into(),
+            html: html.into(),
+        }
     }
+
+    /// The card as an MCP resource: `apps/card.html` around this workbench. The host saves it with each card, and from
+    /// then on the card asks [`Self::router`] for a newer workbench. The workbench loads three.js from jsdelivr and
+    /// fetches from this server; the CSP must declare both, and a saved card keeps the CSP it was made with, so a
+    /// newer workbench cannot use further hosts in old cards.
+    ///
+    /// `card_token` lets the queue card read the queue and start prints (see [`crate::card_router`]); empty means the
+    /// card only shows what the tool result said.
+    pub fn resource(&self, card_token: &str) -> McpResource {
+        // Inside a script element `<` could end it, so it goes in escaped.
+        let app = Value::from(&*self.html).to_string().replace('<', "\\u003c");
+        McpResource {
+            uri: super::VIEWER_URI.to_string(),
+            name: "Physical tools workbench".to_string(),
+            mime_type: "text/html;profile=mcp-app".to_string(),
+            text: include_str!("../../../../apps/card.html")
+                .replace("__CARD_SERVER__", &self.server_url)
+                .replace("__CARD_TOKEN__", card_token)
+                .replace("__CARD_VERSION__", &self.version)
+                .replace("__CARD_APP__", &app),
+            meta: Some(json!({
+                "ui": {
+                    "csp": {"resourceDomains": ["https://cdn.jsdelivr.net"], "connectDomains": [self.server_url]},
+                    "prefersBorder": true
+                }
+            })),
+        }
+    }
+
+    /// `GET /viewer/app?have=<version>`: the workbench for a saved card, or `204` when the card already has it. Saved
+    /// cards rely on this answer, so it can gain fields but not change.
+    pub fn router(&self) -> Router {
+        Router::new()
+            .route("/viewer/app", get(current_app))
+            .with_state(self.clone())
+    }
+}
+
+#[derive(Deserialize)]
+struct Have {
+    #[serde(default)]
+    have: String,
+}
+
+async fn current_app(State(app): State<ViewerApp>, Query(q): Query<Have>) -> Response {
+    // The card's frame is sandboxed, so its origin is `null`.
+    let cors = [(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")];
+    if q.have == *app.version {
+        return (StatusCode::NO_CONTENT, cors).into_response();
+    }
+    let body = json!({"app": "physical-viewer", "version": &*app.version, "html": &*app.html});
+    (cors, Json(body)).into_response()
 }
 
 type Pages = Arc<Vec<Value>>;
@@ -160,10 +221,12 @@ impl Tool for PreviewData {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::testkit::Fixture;
-    use physical_store::BlobStore;
+    use axum::body::{Body, to_bytes};
+    use axum::http::Request;
     use physical_types::permissions::PermissionMode;
-    use serde_json::json;
+    use tower::ServiceExt;
 
     fn cube_stl() -> Vec<u8> {
         let mut b = vec![0u8; 80];
@@ -231,16 +294,48 @@ mod tests {
     }
 
     #[test]
-    fn the_viewer_resource_is_an_mcp_app_with_its_cdn_and_server_declared() {
-        let r = super::viewer_resource("http://127.0.0.1:7878", "tok123");
+    fn the_card_is_an_mcp_app_with_its_cdn_and_server_declared() {
+        let r = ViewerApp::new("http://127.0.0.1:7878").resource("tok123");
+        assert!(r.text.contains("'http://127.0.0.1:7878/viewer/app'"));
         assert!(r.text.contains("'http://127.0.0.1:7878/viewer/data'"));
         assert!(r.text.contains("'http://127.0.0.1:7878/viewer/queue'"));
         assert!(r.text.contains("'tok123'"));
+        assert!(!r.text.contains("__CARD_"));
+        // The workbench inside is one string: only the card's own script element ends.
+        assert_eq!(r.text.matches("</script>").count(), 1);
         assert_eq!(r.uri, "ui://physical/viewer");
         assert_eq!(r.mime_type, "text/html;profile=mcp-app");
-        assert!(r.text.contains("ui/initialize"));
         let csp = r.meta.unwrap()["ui"]["csp"].clone();
         assert_eq!(csp["resourceDomains"], json!(["https://cdn.jsdelivr.net"]));
         assert_eq!(csp["connectDomains"], json!(["http://127.0.0.1:7878"]));
+    }
+
+    #[tokio::test]
+    async fn a_saved_card_gets_the_current_workbench_without_the_token() {
+        let app = ViewerApp::new("http://127.0.0.1:7878");
+        let get = async |have: &str| {
+            let uri = format!("/viewer/app?have={have}");
+            let resp = app
+                .router()
+                .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(resp.headers()["access-control-allow-origin"], "*");
+            let status = resp.status();
+            let body = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+            (status, body)
+        };
+        let (status, body) = get("older").await;
+        assert_eq!(status, StatusCode::OK);
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["app"], "physical-viewer");
+        let html = v["html"].as_str().unwrap();
+        assert!(html.contains("ui/initialize"));
+        // Any web page can read this answer. The card replaces this placeholder with its own token.
+        assert!(html.contains("'__VIEWER_QUEUE_TOKEN__'"));
+
+        let version = v["version"].as_str().unwrap();
+        assert!(app.resource("tok123").text.contains(version));
+        assert_eq!(get(version).await.0, StatusCode::NO_CONTENT);
     }
 }

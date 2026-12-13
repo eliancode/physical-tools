@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Physical tools</title>
+<style>
+:root{color-scheme:light dark}
+body{margin:0}
+iframe{display:block;border:0;width:100%;height:80px}
+body.full iframe{height:100dvh}
+</style>
+<body>
+<script>
+// What a chat keeps of a card. It runs the workbench (viewer.html) in an inner frame and passes messages between it
+// and the host, so a card made by an older server can show the workbench the server has now.
+//
+// This page is saved with every card and can never be changed afterwards: keep it small, and keep what it relies on
+// (`GET /viewer/app`, the token placeholder in viewer.html) working. It must not reload or rewrite its own document,
+// because T3 Code then closes the card.
+(function () {
+  'use strict';
+
+  var APP_URL = '__CARD_SERVER__/viewer/app';
+  // Stays in this page: `/viewer/app` is open to every web page, so the server leaves the token out there.
+  var TOKEN = '__CARD_TOKEN__';
+  // The workbench from when the card was made, for when the server is out of reach.
+  var app = { version: '__CARD_VERSION__', html: __CARD_APP__ };
+
+  var frame = null, checking = false;
+  var nextId = 0, pending = new Map();
+  // What a newer workbench has to be told again: the host says it only once.
+  var init = null, started = false, context = {}, replay = {};
+
+  function toHost(m) { window.parent.postMessage(m, '*'); }
+  function toApp(m) { if (frame) frame.contentWindow.postMessage(m, '*'); }
+
+  function fromApp(m) {
+    if (m.method === 'ui/initialize' && init) {
+      toApp({ jsonrpc: '2.0', id: m.id, result: Object.assign({}, init, { hostContext: context }) });
+      return;
+    }
+    if (m.method === 'ui/notifications/initialized') {
+      if (started) {
+        Object.values(replay).forEach(toApp);
+        return;
+      }
+      started = true;
+    }
+    if (m.method === 'ui/notifications/size-changed' && context.displayMode !== 'fullscreen' && m.params.height > 0) {
+      frame.style.height = m.params.height + 'px';
+    }
+    if (m.method !== undefined && m.id !== undefined) {
+      // Own ids, so an answer meant for a replaced workbench never reaches the new one.
+      pending.set(++nextId, { id: m.id, method: m.method });
+      m = Object.assign({}, m, { id: nextId });
+    }
+    toHost(m);
+  }
+
+  function fromHost(m) {
+    if (m.method === undefined) {
+      var asked = pending.get(m.id);
+      if (!asked) return;
+      pending.delete(m.id);
+      if (m.result && asked.method === 'ui/initialize') {
+        init = m.result;
+        Object.assign(context, init.hostContext);
+      }
+      if (m.result && asked.method === 'ui/request-display-mode') context.displayMode = m.result.mode;
+      m = Object.assign({}, m, { id: asked.id });
+    } else if (m.method === 'ui/notifications/host-context-changed') {
+      Object.assign(context, m.params);
+    } else if (m.method === 'ui/notifications/tool-input' || m.method === 'ui/notifications/tool-result') {
+      replay[m.method] = m;
+    }
+    setFull();
+    toApp(m);
+  }
+
+  // The inner frame has a fixed height inline and fills the screen in fullscreen.
+  function setFull() {
+    var full = context.displayMode === 'fullscreen';
+    document.body.classList.toggle('full', full);
+    if (frame && full) frame.style.height = '';
+  }
+
+  window.addEventListener('message', function (e) {
+    var m = e.data;
+    if (!m || typeof m !== 'object' || m.jsonrpc !== '2.0') return;
+    if (frame && e.source === frame.contentWindow) fromApp(m);
+    else if (e.source === window.parent) fromHost(m);
+  });
+
+  function show() {
+    var next = document.createElement('iframe');
+    next.title = 'Physical tools';
+    next.srcdoc = app.html.split('__VIEWER_QUEUE_TOKEN__').join(TOKEN);
+    pending.clear();
+    if (frame) {
+      next.style.height = frame.style.height;
+      frame.replaceWith(next);
+    } else document.body.append(next);
+    frame = next;
+  }
+
+  // The server's workbench if it is another one than this card shows.
+  async function newer() {
+    var r = await fetch(APP_URL + '?have=' + app.version, { cache: 'no-store', signal: AbortSignal.timeout(1500) });
+    if (r.status !== 200) return null;
+    var next = await r.json();
+    // Something else may listen on that port on another computer.
+    return next.app === 'physical-viewer' && next.version && typeof next.html === 'string' ? next : null;
+  }
+
+  async function update() {
+    // Never replace the page under a person who is using it, such as in an open "Bed clear" confirmation.
+    var inUse = function () { return document.hidden || (document.hasFocus() && document.activeElement === frame); };
+    if (!frame || checking || inUse()) return;
+    checking = true;
+    var next = await newer().catch(function () { return null; });
+    checking = false;
+    if (!next || inUse()) return;
+    app = next;
+    show();
+  }
+
+  newer().catch(function () { return null; }).then(function (next) {
+    if (next) app = next;
+    show();
+    setInterval(update, 30000);
+    document.addEventListener('visibilitychange', update);
+  });
+})();
+</script>
+</body>
+</html>

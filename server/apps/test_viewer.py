@@ -13,13 +13,35 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 APP = Path(__file__).parent
-HTML = (
+WORKBENCH = (
     (APP / "viewer.html")
     .read_text()
     .replace("__GEIST_WOFF2__", base64.b64encode((APP / "fonts/geist-latin.woff2").read_bytes()).decode())
     .replace("__VIEWER_QUEUE_URL__", "https://mock.invalid/queue")
-    .replace("__VIEWER_QUEUE_TOKEN__", "fixture")
 )
+HTML = WORKBENCH.replace("__VIEWER_QUEUE_TOKEN__", "fixture")
+# The policy T3 Code puts at the top of a card.
+CSP = (
+    "default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'unsafe-inline' "
+    "https://cdn.jsdelivr.net; img-src data: blob:; font-src data:; connect-src https://mock.invalid; "
+    "frame-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'"
+)
+
+
+def card(html, version="saved"):
+    """A saved card: apps/card.html around a workbench, the way the server builds it."""
+    page = (
+        (APP / "card.html")
+        .read_text()
+        .replace("__CARD_SERVER__", "https://mock.invalid")
+        .replace("__CARD_TOKEN__", "fixture")
+        .replace("__CARD_VERSION__", version)
+        .replace("__CARD_APP__", json.dumps(html).replace("<", "\\u003c"))
+    )
+    doctype = "<!doctype html>"
+    assert page.startswith(doctype)
+    return f'{doctype}<meta http-equiv="Content-Security-Policy" content="{CSP}">{page[len(doctype):]}'
+
 
 HOST = """
 <style>body{margin:0}iframe{border:0;width:100%;height:100%}</style>
@@ -28,10 +50,14 @@ HOST = """
 const frame = document.querySelector('iframe');
 const send = msg => frame.contentWindow.postMessage({jsonrpc:'2.0', ...msg}, '*');
 const notify = (name, params) => send({method:'ui/notifications/' + name, params});
-let pages = [], initialized = false;
+let pages = [], initialized = false, loads = 0, opened = 0;
+frame.addEventListener('load', () => loads++);
 window.addEventListener('message', ({data:msg}) => {
   const {id, method, params} = msg;
-  if (method === 'ui/initialize') send({id, result:{hostContext:{theme:'light'}}});
+  if (method === 'ui/initialize') {
+    opened++;
+    send({id, result:{hostContext:{theme:'light'}}});
+  }
   if (method === 'ui/notifications/initialized') initialized = true;
   if (method === 'ui/request-display-mode') send({id, result:params});
   if (method === 'tools/call') send({id, result:pages[params.arguments.page]});
@@ -41,6 +67,11 @@ window.addEventListener('message', ({data:msg}) => {
 
 
 class Viewer(unittest.TestCase):
+    """The workbench on its own, directly in the host's frame."""
+
+    PAGE = HTML
+    DEPTH = 1
+
     @classmethod
     def setUpClass(cls):
         cls.runtime = sync_playwright().start()
@@ -55,6 +86,7 @@ class Viewer(unittest.TestCase):
 
     def setUp(self):
         self.posts = []
+        self.current = None
         self.errors = []
         self.snapshot = {
             "printers": [{"device_id": "a", "name": "Studio", "state": "idle"}],
@@ -69,20 +101,37 @@ class Viewer(unittest.TestCase):
         self.page.route("https://mock.invalid/**", self.serve_queue)
         self.page.route("https://host.invalid/", lambda r: r.fulfill(content_type="text/html", body=HOST))
         self.page.goto("https://host.invalid/")
-        self.page.evaluate("html => frame.srcdoc = html", HTML)
+        self.open(self.PAGE)
+
+    def open(self, html):
+        self.page.evaluate("html => { initialized = false; loads = opened = 0; frame.srcdoc = html; }", html)
         self.page.wait_for_function("initialized")
-        self.app = self.page.frames[1]
+        self.app = self.page.frames[self.DEPTH]
 
     def tearDown(self):
         self.assertEqual(self.errors, [])
 
     def serve_queue(self, route):
+        if "/viewer/app" in route.request.url:
+            self.serve_app(route)
+            return
         if self.snapshot is None:
             route.abort()
             return
         if route.request.method == "POST":
             self.posts.append((route.request.url, json.loads(route.request.post_data)))
         route.fulfill(json=self.snapshot, headers={"Access-Control-Allow-Origin": "*"})
+
+    def serve_app(self, route):
+        """The server's current workbench: `self.current` is its (version, html), None when it is out of reach."""
+        cors = {"Access-Control-Allow-Origin": "*"}
+        if self.current is None:
+            route.abort()
+        elif route.request.url.endswith("?have=" + self.current[0]):
+            route.fulfill(status=204, headers=cors)
+        else:
+            version, html = self.current
+            route.fulfill(json={"app": "physical-viewer", "version": version, "html": html}, headers=cors)
 
     def result(self, kind, pages=(), **content):
         self.page.evaluate(
@@ -257,6 +306,73 @@ class Viewer(unittest.TestCase):
         expect(self.app.locator("#error")).to_be_hidden()
         self.assertEqual(self.app.evaluate("document.body.scrollWidth"), 320)
         self.assertEqual(self.posts, [])
+
+
+class Card(Viewer):
+    """The same workbench inside a saved card (every test above again), and how the card updates itself."""
+
+    PAGE = card(WORKBENCH)
+    DEPTH = 2
+    NEWER = WORKBENCH.replace("'Print queue'", "'Newer queue'")
+
+    def tick(self):
+        """What the card's timer does every 30 s."""
+        with self.page.expect_event("requestfinished", lambda r: "/viewer/app" in r.url):
+            self.page.frames[1].evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+
+    def heading(self):
+        return self.page.frame_locator("iframe").frame_locator("iframe").locator("#title")
+
+    def test_an_old_card_opens_with_the_servers_workbench(self):
+        self.current = ("newer", self.NEWER)
+        self.open(self.PAGE)
+        self.result("queue")
+        expect(self.heading()).to_have_text("Newer queue")
+        # The server's answer has no token in it; the card filled in its own.
+        self.app.locator(".job .action").first.click()
+        self.app.get_by_text("Bed clear, print now").click()
+        expect(self.app.locator("#status")).to_have_text("Print sent")
+        self.assertEqual(self.posts[0][1]["token"], "fixture")
+
+    def test_an_open_card_updates_in_place(self):
+        self.result("queue")
+        expect(self.heading()).to_have_text("Print queue")
+        self.page.evaluate("notify('host-context-changed', {theme: 'dark'})")
+        self.current = ("newer", self.NEWER)
+        self.tick()
+        # The host sent the result and the theme once; the card repeats them to the new workbench.
+        expect(self.heading()).to_have_text("Newer queue")
+        app = self.page.frames[-1]
+        expect(app.locator("#status")).to_have_text("Live")
+        expect(app.locator("html")).to_have_attribute("data-theme", "dark")
+        self.assertGreater(app.evaluate("innerHeight"), 150)
+        # T3 Code closes a card whose document loads twice.
+        self.assertEqual(self.page.evaluate("[loads, opened]"), [1, 1])
+        app.evaluate("window.kept = true")
+        self.tick()
+        self.assertTrue(app.evaluate("window.kept"))
+
+    def test_a_card_in_use_waits_with_its_update(self):
+        self.result("queue")
+        expect(self.app.locator("#status")).to_have_text("Live")
+        self.app.locator(".job .action").first.click()
+        self.current = ("newer", self.NEWER)
+        self.page.frames[1].evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        self.page.wait_for_timeout(300)
+        expect(self.app.locator(".confirm")).to_be_visible()
+        self.page.frames[1].evaluate("document.activeElement.blur()")
+        self.tick()
+        expect(self.heading()).to_have_text("Newer queue")
+        self.assertEqual(self.posts, [])
+
+    def test_a_strange_answer_changes_nothing(self):
+        self.page.route(
+            "https://mock.invalid/viewer/app**",
+            lambda r: r.fulfill(json={"html": "<h1>Hi"}, headers={"Access-Control-Allow-Origin": "*"}),
+        )
+        self.open(self.PAGE)
+        self.result("queue")
+        expect(self.heading()).to_have_text("Print queue")
 
 
 if __name__ == "__main__":
