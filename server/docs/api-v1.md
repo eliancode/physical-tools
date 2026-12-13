@@ -47,7 +47,7 @@ In this API a print starts only through `POST /v1/devices/{id}/start-next`, and 
 (off by default). Agents file requests; a person approves them into the queue.
 
 Outside this API the server also starts prints from the agent tools, from a scheduled start and from the queue card's
-routes (`GET /viewer/queue?token=`, `POST /viewer/queue/start`, `/viewer/queue/reorder` and `/viewer/queue/unschedule`, only for the viewer
+routes (`GET /viewer/queue?token=`, `POST /viewer/queue/start`, `/viewer/queue/approve`, `/viewer/queue/decline`, `/viewer/queue/reorder` and `/viewer/queue/unschedule`, only for the viewer
 app); see [safety.md](../../docs/safety.md).
 
 | Method | Path | Body | Returns |
@@ -109,7 +109,7 @@ One endpoint: `POST http://127.0.0.1:7878/mcp`. The minimal MCP "Streamable HTTP
   and does nothing. Tool errors are readable messages, not transport errors.
 
 Tools (registered in `crates/physical-tools/src/tools/mod.rs`): `physical_briefing`, `list_devices`, `printer_status`,
-`printer_snapshot`, `queue_status`, `list_filament`, `list_presets`, `cad_build`, `slice_model`, `file_print_request`,
+`printer_snapshot`, `queue_status`, `show_card`, `list_filament`, `list_presets`, `cad_build`, `slice_model`, `file_print_request`,
 `preview_data` (app-only), the print-control and filament tools (`queue_print`, `start_print`, `unschedule_print`,
 `cancel_print`, `withdraw_print_request`, `decline_print_request`, `reorder_queue`, `add_spool`, `load_spool`,
 `remove_spool`), and feedback (`file_feedback`, `list_feedback`). Each call is checked against `[permissions]` before it

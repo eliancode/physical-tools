@@ -36,13 +36,13 @@ The flat stops the knob from spinning on the shaft. The agent puts those measure
 + CLEARANCE = 0.2
 ```
 
-`cad_build` runs the Python model, checks the solid and exports STEP and STL files. You can rotate the result in chat.
+`cad_build` runs the Python model, checks the solid and exports STEP and STL files. Ask to see the model and you can rotate it in chat.
 The agent records measurements, decisions and test fits beside the source so the next session can pick up there.
 
 ## Inspect the layers
 
 The agent calls `slice_model` with **PLA, standard quality, supports off**. OrcaSlicer uses the printer's preset.
-The knob prints face down, so the socket stays open at the top. Scrub through the layers in T3 Code to see where it starts.
+The knob prints face down, so the socket stays open at the top. Scrub through the layers on the print request card to see where it starts.
 
 <p>
   <picture>
@@ -55,7 +55,8 @@ The knob prints face down, so the socket stays open at the top. Scrub through th
 
 When the agent calls `file_print_request`, the server reads the G-code itself. It checks bed limits, temperatures,
 extrusion, heater shutdown and more. If any of the [13 checks](docs/safety.md#the-layers) fail, it refuses the request.
-If they pass, the request waits for you.
+If they pass, the request waits for you: **Print**, **Add to queue** or **Decline** on its card, the only card a
+print adds to the chat.
 
 *Fictional chat and queue. Estimates come from slicing [this model](docs/knob.py) for an Elegoo Centauri Carbon 2.
 The fit hasn't been tested on hardware.*
@@ -71,7 +72,7 @@ The fit hasn't been tested on hardware.*
 | Second in line | Desk feet | Drag to reorder |
 
 Approving `queue_print` reserves a place. **Finishing the clips doesn't start the knob.** Remove the clips, check the
-filament and press start on the queue card or desktop notification. You can also approve `start_print` in chat,
+filament and press start on the print's card, the queue card or the desktop notification. You can also approve `start_print` in chat,
 including a one-off start time like *not before 7 pm*.
 
 When the job ends, the server updates the spool balance and [messages the original T3 Code thread](docs/agents.md#calling-the-agent-back-when-a-print-ends).
@@ -114,6 +115,7 @@ presets are for slicing. To control another printer, [add a device plugin](serve
 | Design and slice | `cad_build`, `slice_model` |
 | Review requests | `file_print_request`, `withdraw_print_request`, `decline_print_request` |
 | Manage the queue | `queue_status`, `reorder_queue`, `unschedule_print` |
+| Show you something | `show_card` (queue, printers, filament or model) |
 | Control the printer | `queue_print`, `start_print`, `cancel_print`, `printer_snapshot` |
 | Track filament | `list_filament`, `add_spool`, `load_spool`, `remove_spool` |
 | Give feedback | `file_feedback`, `list_feedback` |

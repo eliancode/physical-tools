@@ -1,6 +1,6 @@
 //! Slicer tools: list the presets, and slice a model from your project into G-code.
 
-use super::{ToolDeps, blob_view, failed, parse_input, stringify_map, viewer, viewer_meta};
+use super::{ToolDeps, blob_view, failed, parse_input, stringify_map, viewer};
 use crate::workspace;
 use crate::{Tool, ToolContext, ToolError};
 use async_trait::async_trait;
@@ -222,9 +222,6 @@ impl Tool for SliceModel {
     }
     fn capability(&self) -> Capability {
         Capability::Slice
-    }
-    fn meta(&self) -> Option<Value> {
-        Some(viewer_meta())
     }
     async fn call(&self, ctx: &ToolContext, input: Value) -> Result<Value, ToolError> {
         let input: SliceInput = parse_input(self.name(), input)?;

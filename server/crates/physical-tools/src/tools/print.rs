@@ -3,6 +3,7 @@
 //! Filing a request is the agent's usual end of the road: the request waits for a person to approve it. Starting
 //! a print is a different tool (`start_print`, in `manage.rs`), which needs its own capability.
 
+use super::manage::{set_callback, thread_id};
 use super::{
     ToolDeps, blob_view, failed, is_sha256, parse_input, stringify_map, viewer, viewer_meta,
 };
@@ -74,8 +75,8 @@ impl Tool for QueueStatus {
          they will print; `position` is per printer, 1 = next; `scheduled_for` marks a confirmed later start, \
          `on_printer` that its file `printer_file` \
          can be started on the printer's screen), `printing`, `printers`, `awaiting_review` (requests still \
-         waiting for a person to look at them) and `now` (this machine's time, for `not_before`). The person \
-         sees it as a card with a button to start the next print once the bed is clear. Pass a \
+         waiting for a person to look at them) and `now` (this machine's time, for `not_before`). Only you see \
+         it: when the person asks to see the queue, call `show_card`. Pass a \
          `request_id` (from `file_print_request`) to also get that one request's current `state` and what it \
          means. States: awaiting_review, approved, armed, running, done, failed, declined (a person said no; \
          read the `reason`), cancelled, expired. Use it to check what happened to something you asked for, or to \
@@ -99,9 +100,6 @@ impl Tool for QueueStatus {
     }
     fn annotations(&self) -> Option<Value> {
         Some(json!({"readOnlyHint": true}))
-    }
-    fn meta(&self) -> Option<Value> {
-        Some(viewer_meta())
     }
     async fn call(&self, _ctx: &ToolContext, input: Value) -> Result<Value, ToolError> {
         let input: QueueInput = parse_input(self.name(), input)?;
@@ -128,6 +126,7 @@ impl Tool for QueueStatus {
 pub struct FilePrintRequest {
     printing: Arc<dyn PrintService>,
     blobs: Arc<dyn BlobStore>,
+    callbacks: Option<Arc<dyn crate::PrintCallbacks>>,
     devices: Arc<dyn DeviceLookup>,
 }
 
@@ -136,6 +135,7 @@ impl FilePrintRequest {
         Self {
             printing: deps.printing.clone(),
             blobs: deps.blobs.clone(),
+            callbacks: deps.callbacks.clone(),
             devices: deps.devices.clone(),
         }
     }
@@ -200,6 +200,7 @@ struct FileInput {
     #[serde(default)]
     settings: BTreeMap<String, Value>,
     spool_id: Option<String>,
+    notify_thread_id: Option<String>,
 }
 
 /// `1 h 5 min`, or `12 min` under an hour.
@@ -241,10 +242,11 @@ impl Tool for FilePrintRequest {
         "file_print_request"
     }
     fn description(&self) -> &str {
-        "Ask a person to print something. This FILES A REQUEST; it does not print. After you call it the \
-         request waits in `awaiting_review`: a person looks at the 3D viewer and the numbers (weight, time, \
-         temperatures, the G-code checks), and approves or declines it. Approving does not start the print; it \
-         starts only after a person has checked the bed is clear and the right filament is loaded. \
+        "Ask a person to print something. This FILES A REQUEST; it does not print. It shows the person one card \
+         with the 3D layers, weight, time, the G-code checks and buttons to print it, add it to the queue or \
+         decline it. The print starts only after a person has checked the bed is clear and the right filament \
+         is loaded. File once, when the design is ready: every call adds another card to the chat. If you have \
+         to change a filed print, `withdraw_print_request` the old one first. \
          Before calling this, slice the model with \
          `slice_model` and use its result. Give: `device_id` (from `list_devices`), a short `title`, a \
          `note` that tells the person what the print is for and anything they should know or check (for \
@@ -252,11 +254,12 @@ impl Tool for FilePrintRequest {
          sliced file as exactly one of `gcode_sha256` (from `slice_model`) or `gcode_path` (the absolute path \
          of the .gcode file in your project). Optionally add `model_sha256` or `model_path` (absolute path) so \
          the person gets a 3D preview of the model, `settings` (the key slicer settings you chose, as name to \
-         value, shown to the person) and `spool_id` (from `list_filament`) for the spool you expect. The server \
+         value, shown to the person), `spool_id` (from `list_filament`) for the spool you expect and \
+         `notify_thread_id` (your thread id), so you are told how it ends. The server \
          reads the G-code itself and refuses to file a request whose file fails its safety checks; the error \
          says what to fix. File one request per distinct print; do not file duplicates. The result has the \
          `request_id`, a `summary`, the `checks` and a `viewer`. After filing, stop and tell the person the \
-         request is ready to review (give the request id and what to check). Call `queue_print` or `start_print` \
+         request is ready to review on the card (say what to check). Call `queue_print` or `start_print` \
          only when the person asks you to queue or print it."
     }
     fn input_schema(&self) -> Value {
@@ -278,7 +281,8 @@ impl Tool for FilePrintRequest {
                     "description": "Optional: the key slicer settings you chose, as name to value (quality, supports, infill...). Shown to the person.",
                     "additionalProperties": {"type": ["string", "number", "boolean"]}
                 },
-                "spool_id": {"type": "string", "description": "Optional: id of the filament spool you expect, from `list_filament`."}
+                "spool_id": {"type": "string", "description": "Optional: id of the filament spool you expect, from `list_filament`."},
+                "notify_thread_id": {"type": "string", "description": "The id of the thread you run in (`echo $T3CODE_THREAD_ID`). The server messages it when the request ends (printed, failed, declined or expired)."}
             }
         })
     }
@@ -290,6 +294,7 @@ impl Tool for FilePrintRequest {
     }
     async fn call(&self, ctx: &ToolContext, input: Value) -> Result<Value, ToolError> {
         let input: FileInput = parse_input(self.name(), input)?;
+        let thread = thread_id(input.notify_thread_id.as_deref())?;
 
         let title = input.title.trim().to_string();
         let note = input.note.trim().to_string();
@@ -378,6 +383,8 @@ impl Tool for FilePrintRequest {
                 PrintError::Other(msg) => ToolError::Failed(format!("Could not file the request: {msg}")),
             })?;
 
+        let callback = set_callback(&self.callbacks, &req.id, &thread);
+
         // The G-code checks the person sees. The server's own analysis, run again on the stored file so the \
         // result shows the checks in full (the request keeps only its summary).
         let bytes = self
@@ -417,9 +424,10 @@ impl Tool for FilePrintRequest {
             "settings": req.summary.settings,
             "checks": checks,
             "viewer": viewer("gcode", &req.gcode.sha256),
+            "callback": callback,
             "message": "The print request is filed and waiting for a person to review it. Nothing has been \
-                        printed. Tell the person the request id, what the viewer shows and what to check, and \
-                        stop there. Call `queue_print` or `start_print` only if the person asks you to. Use \
+                        printed. Its card has the buttons to print, queue or decline it. Say briefly what to \
+                        check and stop there. Call `queue_print` or `start_print` only if the person asks you to. Use \
                         `queue_status` with this `request_id` later to see what happened to it.",
         }))
     }
