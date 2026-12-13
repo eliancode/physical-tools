@@ -410,6 +410,16 @@ impl PrintService for FakePrinting {
         inner.order = order;
         Ok(())
     }
+    async fn remove_from_queue(
+        &self,
+        id: &PrintRequestId,
+        by: Actor,
+    ) -> physical_printing::Result<PrintRequest> {
+        if !lock(&self.inner).order.contains(id) {
+            return Err(PrintError::Refused("not waiting in the queue".into()));
+        }
+        self.cancel(id, by).await
+    }
     async fn start_next(
         &self,
         device_id: &DeviceId,

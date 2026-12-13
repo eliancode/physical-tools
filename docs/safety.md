@@ -24,6 +24,10 @@ its own and cannot do the one irreversible thing, starting a print, without a pe
 6. **Network exposure is small.** Loopback by default, optionally the Tailscale address, never `0.0.0.0`. The printer's
    access code is in its own mode-600 file, never in `server.toml` or the repository.
 
+**Editing the queue is free.** Agents reorder it, call off a scheduled start and remove waiting prints
+(`remove_from_queue`) without a prompt, because none of that can start a print. Removing is refused once a print has
+started, so stopping one still takes an approved `cancel_print`.
+
 Why layers 1 and 2 are separate: a mistake in one is caught by the other.
 
 ## Starting a queued print without the agent
@@ -37,7 +41,7 @@ A queued print is approved; what is still missing is "the bed is clear". The per
 | The desktop notification after a print | pressing its button |
 | The printer's screen | starting the queued file there |
 
-The same cards can approve a request into the queue or decline it, which starts nothing. The middle two start a print **without a harness prompt**, because the click is itself the person's statement. What
+The same cards can approve a request into the queue, decline it or take it out again, which starts nothing. The middle two start a print **without a harness prompt**, because the click is itself the person's statement. What
 keeps them from being a way around the prompt:
 
 - The card's routes (`/viewer/queue/...`) need a token that the server writes into the viewer app's HTML. It is never

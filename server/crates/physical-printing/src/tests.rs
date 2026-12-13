@@ -259,6 +259,43 @@ async fn expire_stale_expires_only_old_unanswered_requests() {
 // ---- queue ----------------------------------------------------------------------------------------------------
 
 #[tokio::test]
+async fn removing_takes_out_only_what_waits_in_the_queue() {
+    let rig = Rig::new().await;
+    let a = rig.file_approved().await;
+    let b = rig.file_approved().await;
+    let waiting = rig.file().await;
+    schedule(&rig, &b.id).await;
+
+    let removed = rig
+        .mgr
+        .remove_from_queue(&b.id, Actor::Agent)
+        .await
+        .unwrap();
+    assert_eq!((removed.state, removed.reason), (Cancelled, None));
+    assert_eq!(scheduled(&rig).await, 0);
+    let q = rig.mgr.queue().await.unwrap();
+    assert_eq!(q.queue.iter().map(|r| &r.id).collect::<Vec<_>>(), [&a.id]);
+
+    // Nothing else is touched, above all not a print that has started, whoever asks.
+    rig.mgr
+        .start_request(&a.id, true, true, false)
+        .await
+        .unwrap();
+    for id in [&a.id, &b.id, &waiting.id] {
+        let before = state_of(&rig, id).await;
+        for by in [Actor::Agent, Actor::Person] {
+            refused(rig.mgr.remove_from_queue(id, by).await);
+        }
+        assert_eq!(state_of(&rig, id).await, before);
+    }
+    not_found(
+        rig.mgr
+            .remove_from_queue(&PrintRequestId::new(), Actor::Person)
+            .await,
+    );
+}
+
+#[tokio::test]
 async fn reorder_takes_only_a_permutation_of_the_approved() {
     let rig = Rig::new().await;
     let a = rig.file_approved().await;

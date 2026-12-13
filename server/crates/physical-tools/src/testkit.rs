@@ -335,6 +335,20 @@ impl PrintService for FakePrintService {
         *self.order.lock().unwrap() = order;
         Ok(())
     }
+    async fn remove_from_queue(
+        &self,
+        id: &PrintRequestId,
+        by: Actor,
+    ) -> physical_printing::Result<PrintRequest> {
+        self.record(format!("remove:{by:?}"));
+        self.with_request(id, |r| {
+            if r.state != PrintRequestState::Approved {
+                return Err(PrintError::Refused("not waiting in the queue".into()));
+            }
+            r.state = PrintRequestState::Cancelled;
+            Ok(r.clone())
+        })?
+    }
     async fn start_next(
         &self,
         device_id: &DeviceId,
@@ -710,6 +724,9 @@ pub fn sample_input(f: &Fixture, tool: &str) -> serde_json::Value {
         "unschedule_print" => json!({"device_id": "dev_one"}),
         "decline_print_request" => json!({"request_id": first_request(), "reason": "not now"}),
         "reorder_queue" => json!({"order": [first_request()]}),
+        "remove_from_queue" => {
+            json!({"request_id": f.put_request("dev_one", PrintRequestState::Approved)})
+        }
         "add_spool" => json!({"material": "PETG", "color": "black", "initial_g": 1000}),
         "load_spool" | "remove_spool" => json!({"spool_id": first_spool()}),
         "physical_briefing" => json!({}),

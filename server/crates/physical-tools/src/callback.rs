@@ -12,6 +12,10 @@ pub trait PrintCallbacks: Send + Sync {
     /// Remember that `thread_id` wants to hear about `request_id`. An `Err` is shown to the agent as "no callback
     /// was set"; the print itself is not affected.
     fn register(&self, request_id: &PrintRequestId, thread_id: &str) -> Result<(), String>;
+    /// The agent is about to take this request back itself, so nobody needs a message about its end. With a
+    /// `thread_id`, only if that is the thread being called back. Returns the thread, to register again if the
+    /// request stays after all.
+    fn forget(&self, request_id: &PrintRequestId, thread_id: Option<&str>) -> Option<String>;
     /// `thread_id` has just seen these places (1 = next on its printer), because it reordered the queue itself.
     /// It needs no message about them.
     fn order_seen(&self, thread_id: &str, places: &[(PrintRequestId, usize)]);

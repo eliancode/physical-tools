@@ -142,6 +142,7 @@ body.gone :is(#summary,#checks,#viewWrap,#controls,#full,#progress){display:none
 .job.dragged{opacity:.5}
 .job.over{box-shadow:inset 0 -3px var(--accent-fill);background:var(--tint)}
 .job .move{display:flex;gap:2px}
+.job .remove:enabled:hover{color:var(--bad)}
 .confirm{display:grid;width:100%;gap:10px;cursor:default;animation:enter .16s ease-out;font-size:13px}
 .confirm .group{padding:2px;background:var(--paper);border:1px solid var(--line);border-radius:var(--radius)}
 .confirm .primary{margin-left:auto}
@@ -213,6 +214,7 @@ body.full .stage{flex:1;height:auto}
     <path id="mesh" d="m12 2 9 5v10l-9 5-9-5V7zM3 17l9-15 9 15z"/>
     <path id="fit" d="M4 10V5h5m6 0h5v5m0 4v5h-5m-6 0H4v-5m5-2a3 3 0 1 1 6 0 3 3 0 1 1-6 0"/>
     <path id="minus" d="M5 12h14"/>
+    <path id="trash" d="M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/>
     <path id="plus" d="M5 12h14m-7-7v14"/>
     <path id="left" d="m14 6-6 6 6 6"/>
     <path id="right" d="m10 6 6 6-6 6"/>
@@ -1230,11 +1232,11 @@ body.full .stage{flex:1;height:auto}
     sendQueue('/reorder', { order: order }, 'Order saved');
   }
 
-  // Arrows and dragging, among the jobs of the same printer.
-  function addMoves(row, job, peers) {
+  // Arrows, dragging (among the jobs of the same printer) and removing.
+  function addEdits(row, job, peers) {
     var i = peers.indexOf(job), off = !queue.live || queue.sending;
     var move = el('div', 'move');
-    [['up', peers[i - 1]], ['down', peers[i + 1]]].forEach(function ([direction, peer]) {
+    if (peers.length > 1) [['up', peers[i - 1]], ['down', peers[i + 1]]].forEach(function ([direction, peer]) {
       var b = button('', off || !peer, function () {
         queue.refocus = { id: job.request_id, direction };
         moveJob(job.request_id, peer.request_id);
@@ -1243,8 +1245,12 @@ body.full .stage{flex:1;height:auto}
       iconButton(b, direction, 'Move ' + direction + ': ' + job.title);
       move.appendChild(b);
     });
+    var remove = button('', off, function () { selectJob(job.request_id, true); });
+    remove.className = 'square remove';
+    iconButton(remove, 'trash', 'Remove from queue: ' + job.title);
+    move.append(remove);
     row.append(move);
-    if (off) return;
+    if (off || peers.length < 2) return;
     function accepts() {
       return queue.dragged && queue.dragged !== job.request_id &&
         peers.some(function (j) { return j.request_id === queue.dragged; });
@@ -1326,12 +1332,29 @@ body.full .stage{flex:1;height:auto}
     return panel;
   }
 
-  function selectJob(id) {
-    var target = id || queue.selected;
+  // Removing cannot be undone, so it takes a second press.
+  function removal(job) {
+    var panel = el('div', 'confirm'), actions = el('div', 'row');
+    var confirm = button('Remove', false, function () {
+      sendQueue('/remove', { request_id: job.request_id }, 'Removed from queue');
+    });
+    confirm.className = 'primary';
+    actions.append(button('Keep', false, function () { selectJob(null); }), confirm);
+    panel.append(el('p', 'note', 'Remove ' + job.title + ' from the queue? It will not print' +
+      (job.scheduled_for ? ', and its automatic start is called off.' : '.')), actions);
+    panel.onkeydown = function (e) { if (e.key === 'Escape') selectJob(null); };
+    return panel;
+  }
+
+  // Open a job's print confirmation, or with `removing` its removal. `null` closes either.
+  function selectJob(id, removing) {
+    var target = id || queue.selected, opener = queue.removing ? '.remove' : '.action';
     queue.selected = id;
+    queue.removing = !!removing;
     renderQueue();
     var row = Array.from(ui.queue.querySelectorAll('.job')).find(function (r) { return r.dataset.job === target; });
-    if (row) row.querySelector(id ? '.confirm button:enabled' : '.action').focus({ preventScroll: true });
+    var focus = row && row.querySelector(id ? '.confirm button:enabled' : opener);
+    if (focus) focus.focus({ preventScroll: true });
   }
 
   function deviceHead(name, state) {
@@ -1348,7 +1371,7 @@ body.full .stage{flex:1;height:auto}
   }
 
   function printButton(job, ready) {
-    var selected = queue.selected === job.request_id;
+    var selected = queue.selected === job.request_id && !queue.removing;
     var b = button(selected ? 'Close' : ready ? 'Print\u2026' : 'Schedule\u2026', !queue.live || queue.sending,
       function () { selectJob(selected ? null : job.request_id); });
     b.setAttribute('aria-expanded', selected);
@@ -1403,12 +1426,22 @@ body.full .stage{flex:1;height:auto}
     } else if (state === 'approved') {
       what.append(el('div', 'muted', job.scheduled_for ? 'Starts ' + when(new Date(job.scheduled_for)) :
         'In the queue' + (job.position ? ', position ' + job.position : '') + '.'));
-      if (QUEUE_TOKEN && job.scheduled_for) {
-        row.append(button('Unschedule', !queue.live || queue.sending,
-          function () { sendQueue('/unschedule', { device_id: job.device_id }, 'Schedule removed'); }));
-      } else if (QUEUE_TOKEN && !busy) {
-        row.append(printButton(job, ready));
-        if (queue.selected === queue.only) row.append(confirmation(job, ready, scheduled));
+      if (QUEUE_TOKEN) {
+        var off = !queue.live || queue.sending, actions = el('div', 'row actions');
+        if (job.scheduled_for) {
+          actions.append(button('Unschedule', off,
+            function () { sendQueue('/unschedule', { device_id: job.device_id }, 'Schedule removed'); }));
+        } else if (!busy) {
+          actions.append(printButton(job, ready));
+        }
+        var remove = button('Remove', off, function () { selectJob(queue.only, true); });
+        remove.className = 'remove';
+        remove.setAttribute('aria-label', 'Remove from queue: ' + job.title);
+        actions.append(remove);
+        row.append(actions);
+        if (queue.selected === queue.only) {
+          row.append(queue.removing ? removal(job) : confirmation(job, ready, scheduled));
+        }
       }
     } else if (request.reason) {
       what.append(el('div', 'muted', request.reason));
@@ -1437,7 +1470,7 @@ body.full .stage{flex:1;height:auto}
     peers.forEach(function (job, i) {
       var row = jobRow(job);
       row.prepend(el('span', 'pos', String(i + 1).padStart(2, '0')));
-      if (peers.length > 1 && QUEUE_TOKEN && !queue.selected) addMoves(row, job, peers);
+      if (QUEUE_TOKEN && !queue.selected) addEdits(row, job, peers);
       var selected = queue.selected === job.request_id;
       var action;
       if (job.scheduled_for) {
@@ -1456,7 +1489,7 @@ body.full .stage{flex:1;height:auto}
       }
       if (selected) {
         row.classList.add('selected');
-        row.append(confirmation(job, ready, scheduled));
+        row.append(queue.removing ? removal(job) : confirmation(job, ready, scheduled));
       }
       box.append(row);
     });
@@ -1477,7 +1510,7 @@ body.full .stage{flex:1;height:auto}
     var snapshot = JSON.stringify({ ...data, now: null });
     if (snapshot !== queue.snapshot) queue.selected = null;
     queue.snapshot = snapshot;
-    var shown = JSON.stringify([snapshot, queue.live, queue.sending, queue.selected, queue.offline]);
+    var shown = JSON.stringify([snapshot, queue.live, queue.sending, queue.selected, queue.removing, queue.offline]);
     if (shown === queue.shown) return;
     queue.shown = shown;
     var box = ui.queue;
@@ -1518,14 +1551,14 @@ body.full .stage{flex:1;height:auto}
       if (queue.request.reason) box.append(el('p', 'footnote', queue.request.reason));
     }
     if (queue.live && data.queue.length && !queue.selected) {
-      var canMove = box.querySelector('.move');
+      var canMove = box.querySelector('.up');
       box.append(el('p', 'footnote', (canMove ? 'Drag jobs or use the arrows to reorder. ' : '') +
         'Unscheduled jobs wait for you to start them.'));
     }
     if (!queue.sending && queue.refocus) {
       var { id, direction } = queue.refocus;
       var row = Array.from(box.querySelectorAll('.job')).find(function (r) { return r.dataset.job === id; });
-      var target = row && (row.querySelector('.' + direction + ':enabled') || row.querySelector('.move button:enabled'));
+      var target = row && (row.querySelector('.' + direction + ':enabled') || row.querySelector('.up:enabled,.down:enabled'));
       if (target) target.focus({ preventScroll: true });
       queue.refocus = null;
     }

@@ -16,7 +16,7 @@ use async_trait::async_trait;
 use physical_printing::PrintService;
 use physical_store::EventStore;
 use physical_tools::PrintCallbacks;
-use physical_types::event::{Actor, Event};
+use physical_types::event::Event;
 use physical_types::printing::{PrintRequest, PrintRequestState};
 use physical_types::{PrintRequestId, StreamId};
 use serde::{Deserialize, Serialize};
@@ -153,12 +153,12 @@ impl Notifier {
                                 request_id,
                                 to,
                                 reason,
-                                by,
+                                ..
                             } = row.event
                                 && matches!(row.stream, StreamId::PrintRequest(_))
                                 && to.is_terminal()
                             {
-                                me.pass(Some((request_id, to, reason, by))).await;
+                                me.pass(Some((request_id, to, reason))).await;
                             }
                         }
                         // Events were missed: look at every watched request.
@@ -184,21 +184,8 @@ impl Notifier {
     }
 
     /// One look: note the watched requests that ended, then deliver what is waiting. `ended` is the ending the
-    /// event feed just reported, which also says who caused it.
-    async fn pass(
-        &self,
-        ended: Option<(PrintRequestId, PrintRequestState, Option<String>, Actor)>,
-    ) {
-        if let Some((id, to, _, by)) = &ended
-            && *to == PrintRequestState::Cancelled
-            && *by == Actor::Agent
-        {
-            // The agent stopped it through `cancel_print` and knows already.
-            let mut w = self.lock();
-            if w.remove(id.as_str()).is_some() {
-                self.save(&w);
-            }
-        }
+    /// event feed just reported.
+    async fn pass(&self, ended: Option<(PrintRequestId, PrintRequestState, Option<String>)>) {
         let open: Vec<String> = self
             .lock()
             .iter()
@@ -210,7 +197,7 @@ impl Notifier {
                 Ok(mut req) => {
                     // The event log broadcasts before the print manager finishes applying the row,
                     // so overlay the terminal move we just heard if the projection has not caught up yet.
-                    if let Some((ended_id, to, reason, _)) = &ended
+                    if let Some((ended_id, to, reason)) = &ended
                         && ended_id.as_str() == id
                         && !req.state.is_terminal()
                     {
@@ -374,6 +361,17 @@ impl PrintCallbacks for Notifier {
         Ok(())
     }
 
+    fn forget(&self, request_id: &PrintRequestId, thread_id: Option<&str>) -> Option<String> {
+        let mut w = self.lock();
+        let watch = w.get(request_id.as_str())?;
+        if thread_id.is_some_and(|t| t != watch.thread_id) {
+            return None;
+        }
+        let watch = w.remove(request_id.as_str())?;
+        self.save(&w);
+        Some(watch.thread_id)
+    }
+
     fn order_seen(&self, thread_id: &str, places: &[(PrintRequestId, usize)]) {
         let mut w = self.lock();
         for (id, place) in places {
@@ -464,6 +462,7 @@ fn ended_message(req: &PrintRequest) -> String {
 mod tests {
     use super::*;
     use physical_api::fakes::FakePrinting;
+    use physical_types::event::Actor;
     use physical_types::{BlobRef, DeviceId};
 
     #[derive(Default)]
@@ -531,13 +530,8 @@ mod tests {
         let id = running(&printing);
         n.register(&id, "thread-1").unwrap();
         printing.cancel(&id, Actor::Person).await.unwrap();
-        n.pass(Some((
-            id.clone(),
-            PrintRequestState::Cancelled,
-            None,
-            Actor::Person,
-        )))
-        .await;
+        n.pass(Some((id.clone(), PrintRequestState::Cancelled, None)))
+            .await;
         n.pass(None).await;
         let sent = rec.sent.lock().unwrap().clone();
         assert_eq!(sent.len(), 1, "{sent:?}");
@@ -556,7 +550,6 @@ mod tests {
             id.clone(),
             PrintRequestState::Failed,
             Some("filament runout".into()),
-            Actor::System,
         )))
         .await;
         let sent = rec.sent.lock().unwrap().clone();
@@ -566,15 +559,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_print_the_agent_cancelled_itself_sends_nothing() {
+    async fn only_the_thread_that_removed_a_print_itself_is_not_told() {
         let (n, rec, printing, _d) = setup();
-        let id = running(&printing);
-        n.register(&id, "thread-1").unwrap();
-        printing.cancel(&id, Actor::Agent).await.unwrap();
-        n.pass(Some((id, PrintRequestState::Cancelled, None, Actor::Agent)))
-            .await;
-        assert!(rec.sent.lock().unwrap().is_empty());
-        assert!(n.snapshot().is_empty());
+        for (remover, told) in [("thread-1", 0), ("thread-2", 1)] {
+            let id = running(&printing);
+            printing.approve(&id).await.unwrap();
+            n.register(&id, "thread-1").unwrap();
+            n.forget(&id, Some(remover));
+            printing.remove_from_queue(&id, Actor::Agent).await.unwrap();
+            n.pass(Some((id, PrintRequestState::Cancelled, None))).await;
+            assert_eq!(rec.sent.lock().unwrap().len(), told, "{remover}");
+            assert!(n.snapshot().is_empty());
+        }
     }
 
     #[tokio::test]

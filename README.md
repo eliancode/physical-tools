@@ -69,7 +69,7 @@ The fit hasn't been tested on hardware.*
 | :--- | :--- | :--- |
 | Printing | Cable clips | 8 minutes left |
 | First in line | **Volume knob** | Waits for a clear bed |
-| Second in line | Desk feet | Drag to reorder |
+| Second in line | Desk feet | Drag to reorder, or remove it |
 
 Approving `queue_print` reserves a place. **Finishing the clips doesn't start the knob.** Remove the clips, check the
 filament and press start on the print's card, the queue card or the desktop notification. You can also approve `start_print` in chat,
@@ -114,7 +114,7 @@ presets are for slicing. To control another printer, [add a device plugin](serve
 | Get oriented | `physical_briefing`, `list_devices`, `printer_status`, `list_presets` |
 | Design and slice | `cad_build`, `slice_model` |
 | Review requests | `file_print_request`, `withdraw_print_request`, `decline_print_request` |
-| Manage the queue | `queue_status`, `reorder_queue`, `unschedule_print` |
+| Manage the queue | `queue_status`, `reorder_queue`, `remove_from_queue`, `unschedule_print` |
 | Show you something | `show_card` (queue, printers, filament or model) |
 | Control the printer | `queue_print`, `start_print`, `cancel_print`, `printer_snapshot` |
 | Track filament | `list_filament`, `add_spool`, `load_spool`, `remove_spool` |

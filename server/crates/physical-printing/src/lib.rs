@@ -98,6 +98,13 @@ pub trait PrintService: Send + Sync {
         by: physical_types::event::Actor,
     ) -> Result<PrintRequest>;
     async fn reorder(&self, order: Vec<PrintRequestId>) -> Result<()>;
+    /// Take an approved request out of the queue, and its scheduled start with it. Refused in any other state, so
+    /// this never stops a print, also not one that started a moment ago.
+    async fn remove_from_queue(
+        &self,
+        id: &PrintRequestId,
+        by: physical_types::event::Actor,
+    ) -> Result<PrintRequest>;
     /// The person starts the next approved request on `device_id`.
     async fn start_next(
         &self,

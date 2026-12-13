@@ -1,7 +1,7 @@
 //! Deciding on print requests and starting or cancelling prints.
 //!
-//! - `withdraw_print_request`, `decline_print_request`, `reorder_queue`, `unschedule_print` need `RequestPrint`
-//!   (Plan grants it). None of them can make a printer move.
+//! - `withdraw_print_request`, `decline_print_request`, `reorder_queue`, `remove_from_queue`, `unschedule_print`
+//!   need `RequestPrint` (Plan grants it). None of them can make a printer move, or stop one.
 //! - `queue_print`, `start_print` and `cancel_print` need `StartPrint`. No mode grants it; the config's `extra`
 //!   must list it, and T3 Code asks the person to approve each call. Starting, now or later, also takes the
 //!   person's word that the bed is clear and the filament is loaded, passed as two booleans that must both be true.
@@ -73,6 +73,21 @@ pub(super) fn set_callback(
         (Some(_), None) => "not set: this server has no callbacks".to_string(),
         (None, _) => "not set: no `notify_thread_id` was given".to_string(),
     }
+}
+
+/// Run `end`, which ends the request, without a message to the thread that does it (`None`: to any thread).
+async fn without_callback(
+    callbacks: &Option<Arc<dyn crate::PrintCallbacks>>,
+    id: &PrintRequestId,
+    thread: Option<&str>,
+    end: impl Future<Output = physical_printing::Result<PrintRequest>>,
+) -> physical_printing::Result<PrintRequest> {
+    let forgotten = callbacks.as_ref().and_then(|cb| cb.forget(id, thread));
+    let done = end.await;
+    if done.is_err() && forgotten.is_some() {
+        set_callback(callbacks, id, &forgotten);
+    }
+    done
 }
 
 /// A print left waiting in the queue needs a thread to tell when the person moves it.
@@ -487,8 +502,8 @@ impl Tool for CancelPrint {
         "cancel_print"
     }
     fn description(&self) -> &str {
-        "Stop a print: cancel a running print, or take a queued one out of the queue. Use it only when the person asks \
-         you to stop or cancel it. T3 Code asks the person to approve the call. The request ends as cancelled; \
+        "Stop a running print. For one that still waits in the queue use `remove_from_queue`, which needs no approval. \
+         Use this only when the person asks you to stop or cancel it. T3 Code asks the person to approve the call. The request ends as cancelled; \
          tell the person immediately if the printer did not confirm the stop. A finished print cannot be cancelled."
     }
     fn input_schema(&self) -> Value {
@@ -511,7 +526,7 @@ impl Tool for CancelPrint {
         let input: RequestIdInput = parse_input(self.name(), input)?;
         let id = PrintRequestId::from(input.request_id.trim());
         // The person approves every call of this tool, so the cancel is theirs; the print manager only lets an
-        // agent on its own withdraw what nobody has answered yet.
+        // agent on its own withdraw what nobody has answered yet, or take out what has not started.
         let req = self
             .printing
             .cancel(&id, Actor::Person)
@@ -538,12 +553,14 @@ impl Tool for CancelPrint {
 
 pub struct WithdrawPrintRequest {
     printing: Arc<dyn PrintService>,
+    callbacks: Option<Arc<dyn crate::PrintCallbacks>>,
 }
 
 impl WithdrawPrintRequest {
     pub(super) fn new(deps: &ToolDeps) -> Self {
         Self {
             printing: deps.printing.clone(),
+            callbacks: deps.callbacks.clone(),
         }
     }
 }
@@ -584,9 +601,8 @@ impl Tool for WithdrawPrintRequest {
                  wanted to change; they decide what happens to it."
             )));
         }
-        let req = self
-            .printing
-            .cancel(&id, Actor::Agent)
+        let withdraw = self.printing.cancel(&id, Actor::Agent);
+        let req = without_callback(&self.callbacks, &id, None, withdraw)
             .await
             .map_err(|e| print_error("Withdrawing the request", e))?;
         Ok(json!({
@@ -746,14 +762,113 @@ impl Tool for ReorderQueue {
         }
         Ok(json!({
             "ok": true,
-            "queue": queue.queue.iter().map(|r| json!({"request_id": r.id, "device_id": r.device_id, "title": r.title})).collect::<Vec<_>>(),
+            "queue": queue_list(&queue.queue),
         }))
     }
+}
+
+pub struct RemoveFromQueue {
+    printing: Arc<dyn PrintService>,
+    callbacks: Option<Arc<dyn crate::PrintCallbacks>>,
+}
+
+impl RemoveFromQueue {
+    pub(super) fn new(deps: &ToolDeps) -> Self {
+        Self {
+            printing: deps.printing.clone(),
+            callbacks: deps.callbacks.clone(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct RemoveInput {
+    request_id: String,
+    #[serde(default)]
+    notify_thread_id: Option<String>,
+}
+
+#[async_trait]
+impl Tool for RemoveFromQueue {
+    fn name(&self) -> &str {
+        "remove_from_queue"
+    }
+    fn description(&self) -> &str {
+        "Take a print out of the approved queue, whoever filed it, and call off its scheduled start if it has one. \
+         Use it when the person wants a print gone from the queue, or when a queued print of your own is out of \
+         date. No approval is asked. It never stops a running print (that is `cancel_print`), and it cannot be \
+         undone: to print it after all, file it again. The thread waiting for that print is messaged; pass \
+         `notify_thread_id` (your own thread id) so you are not messaged about your own change. Returns the queue \
+         after the change."
+    }
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "required": ["request_id"],
+            "properties": {
+                "request_id": {"type": "string", "description": "The `request_id` of the queued print, as `queue_status` shows it."},
+                "notify_thread_id": {"type": "string", "description": "Optional: the id of the thread you run in (`echo $T3CODE_THREAD_ID`)."}
+            },
+            "additionalProperties": false
+        })
+    }
+    fn capability(&self) -> Capability {
+        Capability::RequestPrint
+    }
+    fn annotations(&self) -> Option<Value> {
+        Some(json!({"destructiveHint": true, "readOnlyHint": false}))
+    }
+    async fn call(&self, _ctx: &ToolContext, input: Value) -> Result<Value, ToolError> {
+        let input: RemoveInput = parse_input(self.name(), input)?;
+        let thread = thread_id(input.notify_thread_id.as_deref())?;
+        let id = PrintRequestId::from(input.request_id.trim());
+        let req = request_or_explain(self.printing.as_ref(), &id).await?;
+        let instead = match req.state {
+            PrintRequestState::Approved => None,
+            PrintRequestState::AwaitingReview => Some(
+                "is still awaiting review, so it is not in the queue. Use `withdraw_print_request` if you filed it, \
+                 or `decline_print_request` if the person said no",
+            ),
+            PrintRequestState::Armed | PrintRequestState::Running => {
+                Some("is already printing. Only `cancel_print` stops it, when the person asks")
+            }
+            _ => Some("is not in the queue any more"),
+        };
+        if let Some(instead) = instead {
+            return Err(ToolError::InvalidInput(format!("`{id}` {instead}.")));
+        }
+        // Without a thread id every waiting thread is told, also this one.
+        let remove = self.printing.remove_from_queue(&id, Actor::Agent);
+        let removed = match &thread {
+            Some(t) => without_callback(&self.callbacks, &id, Some(t), remove).await,
+            None => remove.await,
+        }
+        .map_err(|e| print_error("Removing the print from the queue", e))?;
+        let queue = self
+            .printing
+            .queue()
+            .await
+            .map_err(|e| print_error("Reading the queue", e))?;
+        Ok(json!({
+            "ok": true,
+            "request_id": removed.id,
+            "state": removed.state,
+            "queue": queue_list(&queue.queue),
+        }))
+    }
+}
+
+fn queue_list(queue: &[PrintRequest]) -> Vec<Value> {
+    queue
+        .iter()
+        .map(|r| json!({"request_id": r.id, "device_id": r.device_id, "title": r.title}))
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::PrintCallbacks as _;
     use crate::testkit::*;
     use physical_types::permissions::{AutoPermissions, PermissionMode};
 
@@ -781,7 +896,64 @@ mod tests {
                 .push((request_id.to_string(), thread_id.to_string()));
             Ok(())
         }
+        fn forget(&self, request_id: &PrintRequestId, thread_id: Option<&str>) -> Option<String> {
+            let mut all = self.0.lock().unwrap();
+            let at = all.iter().position(|(id, t)| {
+                id == request_id.as_str() && thread_id.is_none_or(|asked| asked == t)
+            })?;
+            Some(all.remove(at).1)
+        }
         fn order_seen(&self, _thread_id: &str, _places: &[(PrintRequestId, usize)]) {}
+    }
+
+    #[tokio::test]
+    async fn any_agent_removes_a_queued_print_but_never_a_running_or_unanswered_one() {
+        let f = Fixture::new();
+        let rec = Arc::new(Recorder::default());
+        let mut deps = f.deps();
+        deps.callbacks = Some(rec.clone());
+        let tool = RemoveFromQueue::new(&deps);
+        let ctx = f.ctx(PermissionMode::Plan);
+        for (state, instead) in [
+            (PrintRequestState::AwaitingReview, "withdraw_print_request"),
+            (PrintRequestState::Running, "cancel_print"),
+            (PrintRequestState::Done, "not in the queue"),
+        ] {
+            let id = f.put_request("dev_one", state);
+            let err = tool.call(&ctx, json!({"request_id": id})).await;
+            assert!(
+                matches!(&err, Err(ToolError::InvalidInput(m)) if m.contains(instead)),
+                "{err:?}"
+            );
+            assert_eq!(f.printing.state_of(&id), Some(state));
+        }
+        assert!(f.printing.called().is_empty());
+
+        // The thread that removes its own print is not called back; another one's stays to be told.
+        for (remover, watched) in [("thread-1", 0), ("thread-2", 1)] {
+            let id = f.put_request("dev_one", PrintRequestState::Approved);
+            rec.register(&id, "thread-1").unwrap();
+            let out = tool
+                .call(&ctx, json!({"request_id": id, "notify_thread_id": remover}))
+                .await
+                .unwrap();
+            assert_eq!(out["state"], "cancelled");
+            assert_eq!(out["queue"], json!([]));
+            assert_eq!(rec.0.lock().unwrap().len(), watched, "{remover}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_end_keeps_the_callback() {
+        let f = Fixture::new();
+        let id = f.put_request("dev_one", PrintRequestState::Running);
+        let rec = Arc::new(Recorder::default());
+        rec.register(&id, "thread-1").unwrap();
+        let callbacks: Option<Arc<dyn crate::PrintCallbacks>> = Some(rec.clone());
+        let remove = f.deps().printing;
+        let end = remove.remove_from_queue(&id, Actor::Agent);
+        assert!(without_callback(&callbacks, &id, None, end).await.is_err());
+        assert_eq!(rec.0.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]
