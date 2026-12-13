@@ -1,5 +1,5 @@
-//! The queue card's door: the viewer app shows the queue live, lets the person reorder it and has a "bed is clear"
-//! button.
+//! The cards' door: the viewer app shows a print request or the queue live and lets the person approve, decline,
+//! reorder and start with a "bed is clear" button.
 //!
 //! The app cannot go through the harness for this (T3 Code refuses tool calls once the thread has stopped, which is
 //! the normal case when a print ends), so it talks to the server. A click is the person's own statement that the
@@ -8,7 +8,7 @@
 //! the model does not see it. As with the rest of the HTTP API, this guards against mistakes and other web pages,
 //! not against a program on this machine that goes looking.
 
-use crate::queue::{parse_time, snapshot};
+use crate::queue::{parse_time, request_view, snapshot};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{Query, State};
@@ -17,6 +17,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use physical_device::DeviceLookup;
 use physical_printing::{PrintError, PrintService};
+use physical_types::printing::PrintRequestState;
 use physical_types::{DeviceId, PrintRequestId};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -40,6 +41,8 @@ pub fn card_router(
     Router::new()
         .route("/viewer/queue", get(read))
         .route("/viewer/queue/start", post(start).options(preflight))
+        .route("/viewer/queue/approve", post(approve).options(preflight))
+        .route("/viewer/queue/decline", post(decline).options(preflight))
         .route("/viewer/queue/reorder", post(reorder).options(preflight))
         .route(
             "/viewer/queue/unschedule",
@@ -103,14 +106,24 @@ async fn preflight() -> Response {
 struct Token {
     #[serde(default)]
     token: String,
+    /// The request a print card shows: every answer then carries its state, also after it has left the queue.
+    #[serde(default)]
+    request_id: Option<String>,
 }
 
 impl Card {
-    async fn queue(&self) -> Response {
-        match snapshot(self.printing.as_ref(), self.devices.as_ref()).await {
-            Ok(v) => reply(StatusCode::OK, v),
-            Err(e) => print_refusal(e),
+    async fn queue(&self, request_id: Option<&str>) -> Response {
+        let mut v = match snapshot(self.printing.as_ref(), self.devices.as_ref()).await {
+            Ok(v) => v,
+            Err(e) => return print_refusal(e),
+        };
+        if let Some(id) = request_id {
+            match self.printing.get(&PrintRequestId::from(id)).await {
+                Ok(r) => v["request"] = request_view(&r),
+                Err(e) => return print_refusal(e),
+            }
         }
+        reply(StatusCode::OK, v)
     }
 
     /// A JSON body that carries the token. `Content-Type` is required so a web page has to ask first.
@@ -143,7 +156,38 @@ async fn read(State(card): State<Card>, Query(q): Query<Token>) -> Response {
     if q.token != *card.token {
         return refuse(StatusCode::FORBIDDEN, "this card is out of date");
     }
-    card.queue().await
+    card.queue(q.request_id.as_deref()).await
+}
+
+#[derive(Deserialize)]
+struct Decision {
+    request_id: String,
+}
+
+/// The person pressed "Add to queue": approve it. Nothing starts.
+async fn approve(State(card): State<Card>, headers: HeaderMap, body: Bytes) -> Response {
+    let input: Decision = match card.body(&headers, &body) {
+        Ok(v) => v,
+        Err(refused) => return refused,
+    };
+    let id = PrintRequestId::from(input.request_id.as_str());
+    match card.printing.approve(&id).await {
+        Ok(_) => card.queue(Some(&input.request_id)).await,
+        Err(e) => print_refusal(e),
+    }
+}
+
+async fn decline(State(card): State<Card>, headers: HeaderMap, body: Bytes) -> Response {
+    let input: Decision = match card.body(&headers, &body) {
+        Ok(v) => v,
+        Err(refused) => return refused,
+    };
+    let id = PrintRequestId::from(input.request_id.as_str());
+    let reason = Some("the person declined it on the card".to_string());
+    match card.printing.decline(&id, reason).await {
+        Ok(_) => card.queue(Some(&input.request_id)).await,
+        Err(e) => print_refusal(e),
+    }
 }
 
 #[derive(Deserialize)]
@@ -155,31 +199,44 @@ struct Start {
     not_before: Option<String>,
 }
 
-/// The person pressed "bed is clear": start the request now, or at `not_before`. Answers with the queue.
+/// The person pressed "bed is clear": start the request now, or at `not_before`. A request still awaiting review is
+/// approved by the same press. Answers with the queue.
 async fn start(State(card): State<Card>, headers: HeaderMap, body: Bytes) -> Response {
     let input: Start = match card.body(&headers, &body) {
         Ok(v) => v,
         Err(refused) => return refused,
     };
     let id = PrintRequestId::from(input.request_id.as_str());
-    let done = match input.not_before.as_deref() {
+    let at = match input.not_before.as_deref().map(parse_time) {
+        Some(None) => return refuse(StatusCode::BAD_REQUEST, "unreadable time"),
+        at => at.flatten(),
+    };
+    // Only a full confirmation may approve: without it the start below is refused and nothing changes.
+    if input.bed_clear && input.filament_loaded {
+        match card.printing.get(&id).await {
+            Ok(r) if r.state == PrintRequestState::AwaitingReview => {
+                if let Err(e) = card.printing.approve(&id).await {
+                    return print_refusal(e);
+                }
+            }
+            Ok(_) => {}
+            Err(e) => return print_refusal(e),
+        }
+    }
+    let done = match at {
         None => card
             .printing
             .start_request(&id, input.bed_clear, input.filament_loaded, false)
             .await
             .map(|_| ()),
-        Some(text) => {
-            let Some(at) = parse_time(text) else {
-                return refuse(StatusCode::BAD_REQUEST, "unreadable time");
-            };
-            card.printing
-                .schedule_start(&id, at, input.bed_clear, input.filament_loaded, false)
-                .await
-                .map(|_| ())
-        }
+        Some(at) => card
+            .printing
+            .schedule_start(&id, at, input.bed_clear, input.filament_loaded, false)
+            .await
+            .map(|_| ()),
     };
     match done {
-        Ok(()) => card.queue().await,
+        Ok(()) => card.queue(Some(&input.request_id)).await,
         Err(e) => print_refusal(e),
     }
 }
@@ -201,7 +258,7 @@ async fn reorder(State(card): State<Card>, headers: HeaderMap, body: Bytes) -> R
         .map(|id| PrintRequestId::from(id.as_str()))
         .collect();
     match card.printing.reorder(order).await {
-        Ok(()) => card.queue().await,
+        Ok(()) => card.queue(None).await,
         // The only refusal: the card's list is no longer the queue.
         Err(PrintError::Refused(_)) => refuse(
             StatusCode::CONFLICT,
@@ -214,6 +271,8 @@ async fn reorder(State(card): State<Card>, headers: HeaderMap, body: Bytes) -> R
 #[derive(Deserialize)]
 struct Unschedule {
     device_id: String,
+    #[serde(default)]
+    request_id: Option<String>,
 }
 
 async fn unschedule(State(card): State<Card>, headers: HeaderMap, body: Bytes) -> Response {
@@ -227,7 +286,7 @@ async fn unschedule(State(card): State<Card>, headers: HeaderMap, body: Bytes) -
         .unschedule_start(&device, crate::UNSCHEDULED_BY_PERSON)
         .await
     {
-        Ok(_) => card.queue().await,
+        Ok(_) => card.queue(input.request_id.as_deref()).await,
         Err(e) => print_refusal(e),
     }
 }
@@ -287,6 +346,46 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::OK);
         assert_eq!(f.printing.state_of(&id), Some(PrintRequestState::Approved));
         assert_eq!(f.printing.scheduled.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_person_approves_declines_or_prints_a_waiting_request_only_with_the_token() {
+        let f = Fixture::new();
+        for (path, state) in [
+            ("/viewer/queue/approve", PrintRequestState::Approved),
+            ("/viewer/queue/decline", PrintRequestState::Declined),
+            ("/viewer/queue/start", PrintRequestState::Running),
+        ] {
+            let id = f.put_request("dev_one", PrintRequestState::AwaitingReview);
+            for (token, status) in [("no", StatusCode::FORBIDDEN), ("secret", StatusCode::OK)] {
+                let resp = router(&f)
+                    .oneshot(post(path, "application/json", click(&id, token)))
+                    .await
+                    .unwrap();
+                assert_eq!(resp.status(), status, "{path}");
+                if status == StatusCode::FORBIDDEN {
+                    assert_eq!(
+                        f.printing.state_of(&id),
+                        Some(PrintRequestState::AwaitingReview)
+                    );
+                }
+            }
+            assert_eq!(f.printing.state_of(&id), Some(state), "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_start_without_the_confirmations_approves_nothing() {
+        let f = Fixture::new();
+        let id = f.put_request("dev_one", PrintRequestState::AwaitingReview);
+        let mut body = click(&id, "secret");
+        body["bed_clear"] = json!(false);
+        router(&f)
+            .oneshot(post("/viewer/queue/start", "application/json", body))
+            .await
+            .unwrap();
+        // The real service refuses such a start; the card must not have approved on the way there.
+        assert!(!f.printing.called().iter().any(|c| c == "approve"));
     }
 
     #[tokio::test]

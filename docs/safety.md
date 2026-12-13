@@ -33,11 +33,11 @@ A queued print is approved; what is still missing is "the bed is clear". The per
 | Where | What stands for "bed clear, filament loaded" |
 |---|---|
 | To the agent | approving `start_print` |
-| The queue card in the chat | pressing its button |
+| The print card or queue card in the chat | pressing its **Bed clear** button |
 | The desktop notification after a print | pressing its button |
 | The printer's screen | starting the queued file there |
 
-The middle two start a print **without a harness prompt**, because the click is itself the person's statement. What
+The same cards can approve a request into the queue or decline it, which starts nothing. The middle two start a print **without a harness prompt**, because the click is itself the person's statement. What
 keeps them from being a way around the prompt:
 
 - The card's routes (`/viewer/queue/...`) need a token that the server writes into the viewer app's HTML. It is never

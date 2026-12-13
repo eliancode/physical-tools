@@ -6,7 +6,7 @@
 //!   must list it, and T3 Code asks the person to approve each call. Starting, now or later, also takes the
 //!   person's word that the bed is clear and the filament is loaded, passed as two booleans that must both be true.
 
-use super::{ToolDeps, parse_input, viewer_meta};
+use super::{ToolDeps, parse_input};
 use crate::queue::{local_time, parse_time, places};
 use crate::{Tool, ToolContext, ToolError};
 use async_trait::async_trait;
@@ -47,7 +47,7 @@ async fn request_or_explain(
 
 /// `notify_thread_id`, refused here if it is not a thread id so a wrong value cannot surface only at the end of a
 /// print.
-fn thread_id(given: Option<&str>) -> Result<Option<String>, ToolError> {
+pub(super) fn thread_id(given: Option<&str>) -> Result<Option<String>, ToolError> {
     match given.map(str::trim) {
         None | Some("") => Ok(None),
         Some(t) if crate::callback::valid_thread_id(t) => Ok(Some(t.to_string())),
@@ -60,7 +60,7 @@ fn thread_id(given: Option<&str>) -> Result<Option<String>, ToolError> {
 }
 
 /// Ask for a message when the request ends. Returns how that went, for the result: it never fails the call.
-fn set_callback(
+pub(super) fn set_callback(
     callbacks: &Option<Arc<dyn crate::PrintCallbacks>>,
     id: &PrintRequestId,
     thread: &Option<String>,
@@ -143,7 +143,7 @@ impl Tool for QueuePrint {
          queue something ('queue it', 'print it after this one'). It claims nothing about the bed or filament, so \
          it works while another print runs. T3 Code asks the person to approve the call. The print then starts \
          when a person says the bed is clear: by telling you (call `start_print`), with the button on the queue \
-         card or in the desktop notification, or by starting its file on the printer's screen. Pass \
+         card (the print request's, or `show_card`) or in the desktop notification, or by starting its file on the printer's screen. Pass \
          `notify_thread_id` (your own thread id, `$T3CODE_THREAD_ID` in the shell): the server messages that thread \
          when the person reorders the queue around this print and when it ends."
     }
@@ -160,9 +160,6 @@ impl Tool for QueuePrint {
     }
     fn capability(&self) -> Capability {
         Capability::StartPrint
-    }
-    fn meta(&self) -> Option<Value> {
-        Some(viewer_meta())
     }
     async fn call(&self, _ctx: &ToolContext, input: Value) -> Result<Value, ToolError> {
         let input: QueueInput = parse_input(self.name(), input)?;
@@ -191,7 +188,7 @@ impl Tool for QueuePrint {
             "callback": set_callback(&self.callbacks, &id, &thread),
             "viewer": {"kind": "queue"},
             "message": "Queued. Nothing has started. Tell the person it starts once they say the bed is clear: to \
-                        you, with the button on this queue card or in the desktop notification, or by starting \
+                        you, with the button on its card in the chat or in the desktop notification, or by starting \
                         `printer_file` on the printer's screen (the server puts it there while the printer is free).",
         }))
     }
@@ -235,9 +232,6 @@ impl Tool for UnschedulePrint {
     }
     fn capability(&self) -> Capability {
         Capability::RequestPrint
-    }
-    fn meta(&self) -> Option<Value> {
-        Some(viewer_meta())
     }
     async fn call(&self, _ctx: &ToolContext, input: Value) -> Result<Value, ToolError> {
         let input: DeviceInput = parse_input(self.name(), input)?;
@@ -355,9 +349,6 @@ impl Tool for StartPrint {
     }
     fn annotations(&self) -> Option<Value> {
         Some(json!({"destructiveHint": true, "readOnlyHint": false}))
-    }
-    fn meta(&self) -> Option<Value> {
-        Some(viewer_meta())
     }
     async fn call(&self, _ctx: &ToolContext, input: Value) -> Result<Value, ToolError> {
         let input: StartInput = parse_input(self.name(), input)?;

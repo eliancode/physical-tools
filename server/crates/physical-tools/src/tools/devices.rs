@@ -1,6 +1,6 @@
 //! Read-only device tools: printers, their live status, and filament.
 
-use super::{ToolDeps, failed, parse_input, viewer_meta};
+use super::{ToolDeps, failed, parse_input};
 use crate::{Tool, ToolContext, ToolError};
 use async_trait::async_trait;
 use base64::Engine;
@@ -93,9 +93,6 @@ impl Tool for ListDevices {
     fn annotations(&self) -> Option<Value> {
         Some(json!({"readOnlyHint": true}))
     }
-    fn meta(&self) -> Option<Value> {
-        Some(viewer_meta())
-    }
     async fn call(&self, _ctx: &ToolContext, _input: Value) -> Result<Value, ToolError> {
         let spools = spools_or_empty(&*self.printing).await;
         let devs = self.devices.list();
@@ -158,9 +155,6 @@ impl Tool for PrinterStatus {
     }
     fn annotations(&self) -> Option<Value> {
         Some(json!({"readOnlyHint": true}))
-    }
-    fn meta(&self) -> Option<Value> {
-        Some(viewer_meta())
     }
     async fn call(&self, _ctx: &ToolContext, input: Value) -> Result<Value, ToolError> {
         let input: StatusInput = parse_input(self.name(), input)?;
@@ -319,9 +313,6 @@ impl Tool for ListFilament {
     }
     fn annotations(&self) -> Option<Value> {
         Some(json!({"readOnlyHint": true}))
-    }
-    fn meta(&self) -> Option<Value> {
-        Some(viewer_meta())
     }
     async fn call(&self, _ctx: &ToolContext, _input: Value) -> Result<Value, ToolError> {
         let spools = self

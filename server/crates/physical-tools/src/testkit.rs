@@ -692,6 +692,7 @@ pub fn sample_input(f: &Fixture, tool: &str) -> serde_json::Value {
             json!({})
         }
         "printer_status" | "printer_snapshot" => json!({"device_id": "dev_one"}),
+        "show_card" => json!({"view": "queue"}),
         "slice_model" => json!({
             "model_path": at("part.stl"), "preset_family": "elegoo-cc2", "material": "PLA",
             "quality": "standard", "supports": false

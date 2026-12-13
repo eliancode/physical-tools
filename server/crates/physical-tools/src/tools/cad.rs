@@ -4,7 +4,7 @@
 //! `.step` and `.stl` next to the source and prints one JSON line. The STL is kept in the blob store, so the viewer
 //! and the print request can refer to it by hash.
 
-use super::{ToolDeps, failed, parse_input, viewer, viewer_meta};
+use super::{ToolDeps, failed, parse_input, viewer};
 use crate::workspace;
 use crate::{Tool, ToolContext, ToolError};
 use async_trait::async_trait;
@@ -151,9 +151,6 @@ impl Tool for CadBuild {
     }
     fn capability(&self) -> Capability {
         Capability::RunCad
-    }
-    fn meta(&self) -> Option<Value> {
-        Some(viewer_meta())
     }
     async fn call(&self, ctx: &ToolContext, input: Value) -> Result<Value, ToolError> {
         let input: CadInput = parse_input(self.name(), input)?;

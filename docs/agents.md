@@ -41,7 +41,7 @@ prompt beyond "do not route around it".
 
 1. The person gives requirements for a part.
 2. The agent calls `physical_briefing`, checks the project's conventions, and writes the build123d file.
-3. `cad_build` builds it. The viewer shows the model, and the result reports size, volume, mass and warnings.
+3. `cad_build` builds it. The result reports size, volume, mass and warnings.
 4. `slice_model` slices it with a material and a quality. The agent never touches raw slicer settings unless it passes
    `overrides` deliberately.
 5. `file_print_request` files the request. The server runs its G-code review and the viewer shows the checks and the
@@ -111,16 +111,22 @@ Decisions:
 
 ## The viewer
 
-`list_devices`, `printer_status` and `list_filament` show read-only snapshots. They use the tool result, not a live
-connection. Ask for another reading to refresh them.
+Only two tools draw a card, because a card is added on every call and agents call the others many times while they
+work:
 
-`queue_status`, `queue_print`, `start_print` and `unschedule_print` show the live queue grouped by printer.
-Drag a print or use its arrows to change its position. **Print...** opens the timing and confirmation controls
-for one job. Choose **Now** or **Later**, check the displayed time, clear the bed and check the filament. Only
-the final **Bed clear** button starts or schedules the job. **Unschedule** keeps the job queued.
-The card reads the server every 10 s on the server computer; elsewhere it shows the tool result read-only.
+- `file_print_request` draws the print's card: 3D layers, numbers and safety checks, with **Print...**, **Add to
+  queue** and **Decline** while it waits for the person. The card then follows the request (queued, printing, done);
+  a declined, withdrawn or expired one shrinks to its title.
+- `show_card` draws what the person asked to see: the live `queue`, `printers`, `filament` or a `model`. Printers and
+  filament are snapshots from the tool result; ask for another reading to refresh them.
 
-`cad_build`, `slice_model` and `file_print_request` carry `_meta.ui.resourceUri = ui://physical/viewer`. The harness
+In the queue, drag a print or use its arrows to change its position. **Print...** opens the timing and confirmation
+controls for one job. Choose **Now** or **Later**, check the displayed time, clear the bed and check the filament.
+Only the final **Bed clear** button starts or schedules the job; on a request still waiting, it also approves it.
+**Unschedule** keeps the job queued. The cards read the server every 10 s on the server computer; elsewhere their
+buttons are off, so tell the agent instead.
+
+Both carry `_meta.ui.resourceUri = ui://physical/viewer`. The harness
 renders `server/apps/viewer.html` in a sandboxed frame under the tool call. Drag to orbit, right-drag to pan,
 scroll or pinch to zoom, and press `0` to fit the part. For G-code, the slider and arrow keys use one-based
 layer numbers. Play the stack, isolate one layer, or toggle paths in the legend. Expand the safety checks for

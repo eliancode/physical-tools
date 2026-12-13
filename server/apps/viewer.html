@@ -136,6 +136,8 @@ details[open]>summary:after{transform:rotate(225deg);margin-top:3px}
 .job .filename{font:11px/1.5 var(--font-mono,monospace);color:var(--muted);margin-top:4px}
 .job.active,.job.selected{--muted:var(--muted-on-tint);background:var(--tint);box-shadow:inset 2px 0 var(--accent-fill)}
 .job .action{min-width:68px}
+.actions{gap:8px}
+body.gone :is(#summary,#checks,#viewWrap,#controls,#full,#progress){display:none}
 .job.movable{cursor:grab}
 .job.dragged{opacity:.5}
 .job.over{box-shadow:inset 0 -3px var(--accent-fill);background:var(--tint)}
@@ -1116,7 +1118,9 @@ body.full .stage{flex:1;height:auto}
     var q = queue, revision = q.revision;
     q.reading = true;
     try {
-      var r = await fetch(QUEUE_URL + '?' + new URLSearchParams({ token: QUEUE_TOKEN }));
+      var query = { token: QUEUE_TOKEN };
+      if (q.only) query.request_id = q.only;
+      var r = await fetch(QUEUE_URL + '?' + new URLSearchParams(query));
       var data = await readJson(r);
       // Only an up-to-date read can enable actions. Never race an earlier poll against a write.
       if (q !== queue || revision !== q.revision || q.dragged) return;
@@ -1127,7 +1131,8 @@ body.full .stage{flex:1;height:auto}
       if (q !== queue || revision !== q.revision || q.dragged) return;
       q.live = false;
       q.selected = null;
-      q.offline = 'Queue unavailable. Open this card on the server computer or ask to see the queue again.';
+      q.offline = q.only ? 'The buttons work on the computer the server runs on. Or tell your agent: \u201cprint it, the bed is clear\u201d.'
+        : 'Queue unavailable. Open this card on the server computer or ask to see the queue again.';
     } finally {
       q.reading = false;
     }
@@ -1145,12 +1150,14 @@ body.full .stage{flex:1;height:auto}
     try {
       var r = await fetch(QUEUE_URL + path, {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...body, token: QUEUE_TOKEN })
+        body: JSON.stringify({ request_id: q.only, ...body, token: QUEUE_TOKEN })
       });
       q.data = await readJson(r);
       if (queue !== q) return;
       q.sending = false;
       renderQueue();
+      // A print card's badge says where its request stands; do not cover that with a receipt.
+      if (q.only) return;
       status(message, 'good', 'tick');
       var revision = q.revision;
       setTimeout(function () {
@@ -1340,6 +1347,77 @@ body.full .stage{flex:1;height:auto}
     return box;
   }
 
+  function printButton(job, ready) {
+    var selected = queue.selected === job.request_id;
+    var b = button(selected ? 'Close' : ready ? 'Print\u2026' : 'Schedule\u2026', !queue.live || queue.sending,
+      function () { selectJob(selected ? null : job.request_id); });
+    b.setAttribute('aria-expanded', selected);
+    b.setAttribute('aria-label', b.textContent + ' ' + job.title);
+    b.className = selected || !ready ? 'action' : 'action primary';
+    return b;
+  }
+
+  // A request nobody has answered. Print (which approves it), queue it for later, or say no.
+  function waitingActions(row, job, ready, busy, scheduled) {
+    if (!QUEUE_TOKEN) return;
+    var off = !queue.live || queue.sending, actions = el('div', 'row actions');
+    if (!busy) actions.append(printButton(job, ready));
+    [['Add to queue', '/approve', 'Added to queue'], ['Decline', '/decline', 'Declined']].forEach(function (a) {
+      var b = button(a[0], off, function () { sendQueue(a[1], { request_id: job.request_id }, a[2]); });
+      b.setAttribute('aria-label', a[0] + ' ' + job.title);
+      actions.append(b);
+    });
+    row.append(actions);
+    if (queue.selected === job.request_id && !busy) {
+      row.classList.add('selected');
+      row.append(confirmation(job, ready, scheduled));
+    }
+  }
+
+  // The print card's own bar: where this one request stands and what the person can do about it.
+  function renderRequest(box, data) {
+    var request = data.request;
+    if (!request) return;
+    var find = function (list) { return (list || []).find(function (j) { return j.request_id === queue.only; }); };
+    var queued = find(data.queue), job = queued || find(data.awaiting_review) || find(data.printing) || request;
+    var printer = (data.printers || []).find(function (p) { return p.device_id === request.device_id; }) || {};
+    var here = function (j) { return j.device_id === request.device_id; };
+    var busy = (data.printing || []).some(here) || ['preparing', 'printing', 'paused'].includes(printer.state);
+    var ready = printer.state === 'idle' || printer.state === 'finished';
+    var scheduled = data.queue.filter(here).find(function (j) { return j.scheduled_for; });
+    var state = request.state;
+    var label = state === 'awaiting_review' ? 'Needs your approval' :
+      state === 'approved' ? (job.scheduled_for ? 'Scheduled' : 'Queued') :
+      state === 'armed' || state === 'running' ? 'Printing' : words(state);
+    status(label, state === 'done' ? 'good' : state === 'failed' ? 'bad' : 'accent',
+      state === 'done' ? 'tick' : state === 'failed' ? 'alert' : 'clock');
+    // A request that will never print takes no more room than its title and why.
+    document.body.classList.toggle('gone', ['declined', 'cancelled', 'expired'].includes(state));
+    var row = el('div', 'job'), what = el('div', 'what');
+    row.dataset.job = queue.only;
+    row.append(what);
+    if (state === 'awaiting_review') {
+      what.append(el('div', 'muted', busy ? 'The printer is busy. Add it to the queue to print it next.' :
+        'Nothing prints until you say so.'));
+      waitingActions(row, job, ready, busy, scheduled);
+    } else if (state === 'approved') {
+      what.append(el('div', 'muted', job.scheduled_for ? 'Starts ' + when(new Date(job.scheduled_for)) :
+        'In the queue' + (job.position ? ', position ' + job.position : '') + '.'));
+      if (QUEUE_TOKEN && job.scheduled_for) {
+        row.append(button('Unschedule', !queue.live || queue.sending,
+          function () { sendQueue('/unschedule', { device_id: job.device_id }, 'Schedule removed'); }));
+      } else if (QUEUE_TOKEN && !busy) {
+        row.append(printButton(job, ready));
+        if (queue.selected === queue.only) row.append(confirmation(job, ready, scheduled));
+      }
+    } else if (request.reason) {
+      what.append(el('div', 'muted', request.reason));
+    } else if (state === 'armed' || state === 'running') {
+      what.append(el('div', 'muted', 'On the printer now.'));
+    } else return;
+    box.append(row);
+  }
+
   function renderPrinter(box, printer, data) {
     var state = printer.state;
     var here = function (j) { return j.device_id === printer.device_id; };
@@ -1368,10 +1446,8 @@ body.full .stage{flex:1;height:auto}
         });
         action.title = 'Keep this job in the queue without starting it automatically';
       } else if (!busy) {
-        action = button(selected ? 'Close' : ready ? 'Print\u2026' : 'Schedule\u2026', !queue.live || queue.sending,
-          function () { selectJob(selected ? null : job.request_id); });
-        action.setAttribute('aria-expanded', selected);
-        if (ready && !selected && i === 0) action.className = 'primary';
+        action = printButton(job, ready);
+        if (i > 0) action.classList.remove('primary');
       }
       if (action && QUEUE_TOKEN) {
         action.classList.add('action');
@@ -1385,7 +1461,11 @@ body.full .stage{flex:1;height:auto}
       box.append(row);
     });
     if (busy && peers.length) box.append(el('p', 'footnote', 'After this print, clear the bed before starting the next job.'));
-    waiting.forEach(function (job) { box.append(jobRow(job, 'Awaiting review')); });
+    waiting.forEach(function (job) {
+      var row = jobRow(job, 'Needs your approval');
+      waitingActions(row, job, ready, busy, scheduled);
+      box.append(row);
+    });
     if (!active.length && !peers.length && !waiting.length) {
       box.append(empty('stack', 'No queued prints', 'Approved jobs for this printer will appear here.'));
     }
@@ -1402,6 +1482,15 @@ body.full .stage{flex:1;height:auto}
     queue.shown = shown;
     var box = ui.queue;
     box.replaceChildren();
+    if (queue.only) {
+      if (queue.offline) {
+        box.append(el('p', 'footnote', queue.offline));
+      } else if (!QUEUE_TOKEN) {
+        box.append(el('p', 'footnote', 'To print it, tell your agent: \u201cprint it, the bed is clear\u201d.'));
+      }
+      if (data) renderRequest(box, data);
+      return;
+    }
     heading('list', 'Print queue', data ? data.queue.length + ' queued' : 'Physical tools');
     status(queue.sending ? 'Saving\u2026' : queue.live ? 'Live' : queue.offline || !QUEUE_TOKEN ? 'Read only' : 'Connecting\u2026',
       queue.live ? 'good' : '', queue.live ? 'tick' : 'clock');
@@ -1455,6 +1544,15 @@ body.full .stage{flex:1;height:auto}
       queue.timer = setInterval(refreshQueue, 10000);
     }
   }
+  function showRequest(id) {
+    ui.queue.hidden = false;
+    queue = { only: id, data: null, revision: 0 };
+    renderQueue();
+    if (QUEUE_TOKEN) {
+      refreshQueue();
+      queue.timer = setInterval(refreshQueue, 10000);
+    }
+  }
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) {
       pause();
@@ -1474,6 +1572,7 @@ body.full .stage{flex:1;height:auto}
     clearInterval(queue.timer);
     queue = {};
     disposeContent();
+    document.body.classList.remove('gone');
     showError('');
     progress('');
     status('');
@@ -1496,6 +1595,7 @@ body.full .stage{flex:1;height:auto}
     }
     renderSummary(sc);
     renderChecks(sc.checks);
+    if (sc.request_id) showRequest(sc.request_id);
     progress('Preparing 3D preview\u2026');
     try {
       await loadRenderer();

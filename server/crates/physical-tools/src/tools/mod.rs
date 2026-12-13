@@ -13,6 +13,7 @@ mod filament;
 mod manage;
 mod preview;
 mod print;
+mod show;
 mod slice;
 
 use crate::{ToolError, ToolRegistry};
@@ -73,6 +74,7 @@ pub fn standard_registry(deps: ToolDeps) -> ToolRegistry {
         Arc::new(devices::PrinterStatus::new(&deps)),
         Arc::new(devices::PrinterSnapshot::new(&deps)),
         Arc::new(print::QueueStatus::new(&deps)),
+        Arc::new(show::ShowCard::new(&deps)),
         Arc::new(devices::ListFilament::new(&deps)),
         Arc::new(slice::ListPresets::new(&deps)),
         Arc::new(cad::CadBuild::new(&deps)),
@@ -144,7 +146,7 @@ mod tests {
     use physical_types::permissions::{Capability, PermissionMode};
 
     /// Every standard tool and the capability it must need, in name order. A new tool must be added here on purpose.
-    const EXPECTED: [(&str, Capability); 23] = [
+    const EXPECTED: [(&str, Capability); 24] = [
         ("add_spool", Capability::ManageFilament),
         ("cad_build", Capability::RunCad),
         ("cancel_print", Capability::StartPrint),
@@ -164,6 +166,7 @@ mod tests {
         ("queue_status", Capability::ReadDevices),
         ("remove_spool", Capability::ManageFilament),
         ("reorder_queue", Capability::RequestPrint),
+        ("show_card", Capability::ReadDevices),
         ("slice_model", Capability::Slice),
         ("start_print", Capability::StartPrint),
         ("unschedule_print", Capability::RequestPrint),
@@ -216,6 +219,7 @@ mod tests {
             "queue_status",
             "list_filament",
             "list_presets",
+            "show_card",
         ] {
             let t = r.get(name).unwrap();
             assert_eq!(
@@ -234,60 +238,20 @@ mod tests {
         }
     }
 
+    /// Every tool with a card adds one to the chat on each call, so only the print request and `show_card` (asked for
+    /// by the person) have one.
     #[test]
-    fn the_viewer_tools_point_at_the_viewer() {
-        let r = Fixture::new().registry();
-        for name in [
-            "cad_build",
-            "slice_model",
-            "file_print_request",
-            "list_devices",
-            "printer_status",
-            "list_filament",
-        ] {
-            assert_eq!(
-                r.get(name).unwrap().meta(),
-                Some(serde_json::json!({"ui": {"resourceUri": "ui://physical/viewer"}})),
-                "{name}"
-            );
-        }
-        for name in [
-            "queue_status",
-            "queue_print",
-            "start_print",
-            "unschedule_print",
-        ] {
-            assert!(r.get(name).unwrap().meta().is_some(), "{name}");
-        }
-        assert!(r.get("printer_snapshot").unwrap().meta().is_none());
-    }
-
-    #[tokio::test]
-    async fn tools_list_shows_the_viewer_meta_for_the_viewer_tools() {
-        let r = Fixture::new().registry();
-        let listed = r.describe();
-        let meta_of = |name: &str| {
-            listed
-                .iter()
-                .find(|t| t["name"] == name)
-                .and_then(|t| t.get("_meta"))
-                .cloned()
-        };
-        for name in [
-            "cad_build",
-            "slice_model",
-            "file_print_request",
-            "list_devices",
-            "printer_status",
-            "list_filament",
-        ] {
-            assert_eq!(
-                meta_of(name).unwrap()["ui"]["resourceUri"],
-                "ui://physical/viewer",
-                "{name}"
-            );
-        }
-        assert!(meta_of("printer_snapshot").is_none());
+    fn only_the_print_request_and_show_card_draw_a_card() {
+        let listed = Fixture::new().registry().describe();
+        let with_card: Vec<&str> = listed
+            .iter()
+            .filter(|t| {
+                t["_meta"]["ui"]["resourceUri"] == "ui://physical/viewer"
+                    && t["_meta"]["ui"]["visibility"] != serde_json::json!(["app"])
+            })
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(with_card, ["file_print_request", "show_card"]);
     }
 
     /// Reading, designing, slicing, filing and filament work never approves, cancels, reorders or starts anything
