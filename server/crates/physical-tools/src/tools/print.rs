@@ -81,7 +81,7 @@ impl Tool for QueueStatus {
          means. States: awaiting_review, approved, armed, running, done, failed, declined (a person said no; \
          read the `reason`), cancelled, expired. Use it to check what happened to something you asked for, or to \
          see how busy the printers are before filing another request. To act on a request, use `queue_print`, \
-         `withdraw_print_request`, `reorder_queue`, `start_print`, `unschedule_print` or `cancel_print`."
+         `withdraw_print_request`, `reorder_queue`, `remove_from_queue`, `start_print`, `unschedule_print` or `cancel_print`."
     }
     fn input_schema(&self) -> Value {
         json!({

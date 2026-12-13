@@ -1087,6 +1087,23 @@ impl PrintService for PrintManager {
         .await
     }
 
+    async fn remove_from_queue(&self, id: &PrintRequestId, by: Actor) -> Result<PrintRequest> {
+        let _g = self.cmd.lock().await;
+        let r = self.get(id).await?;
+        if r.state != PrintRequestState::Approved {
+            return refused(format!(
+                "print request {id} is {:?}, not waiting in the queue",
+                r.state
+            ));
+        }
+        self.move_to(id, PrintRequestState::Cancelled, None, by)
+            .await?;
+        if let Some(rt) = self.lock_runtime().get_mut(&r.device_id) {
+            rt.start_blocked = None;
+        }
+        self.get(id).await
+    }
+
     async fn start_next(
         &self,
         device_id: &DeviceId,

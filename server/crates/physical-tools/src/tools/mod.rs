@@ -87,6 +87,7 @@ pub fn standard_registry(deps: ToolDeps) -> ToolRegistry {
         Arc::new(manage::WithdrawPrintRequest::new(&deps)),
         Arc::new(manage::DeclinePrintRequest::new(&deps)),
         Arc::new(manage::ReorderQueue::new(&deps)),
+        Arc::new(manage::RemoveFromQueue::new(&deps)),
         Arc::new(filament::AddSpoolTool::new(&deps)),
         Arc::new(filament::LoadSpool::new(&deps)),
         Arc::new(filament::RemoveSpool::new(&deps)),
@@ -146,7 +147,7 @@ mod tests {
     use physical_types::permissions::{Capability, PermissionMode};
 
     /// Every standard tool and the capability it must need, in name order. A new tool must be added here on purpose.
-    const EXPECTED: [(&str, Capability); 24] = [
+    const EXPECTED: [(&str, Capability); 25] = [
         ("add_spool", Capability::ManageFilament),
         ("cad_build", Capability::RunCad),
         ("cancel_print", Capability::StartPrint),
@@ -164,6 +165,7 @@ mod tests {
         ("printer_status", Capability::ReadDevices),
         ("queue_print", Capability::StartPrint),
         ("queue_status", Capability::ReadDevices),
+        ("remove_from_queue", Capability::RequestPrint),
         ("remove_spool", Capability::ManageFilament),
         ("reorder_queue", Capability::RequestPrint),
         ("show_card", Capability::ReadDevices),
@@ -203,6 +205,7 @@ mod tests {
             [
                 "decline_print_request",
                 "file_print_request",
+                "remove_from_queue",
                 "reorder_queue",
                 "unschedule_print",
                 "withdraw_print_request"

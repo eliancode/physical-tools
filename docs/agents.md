@@ -81,7 +81,8 @@ Decisions:
 - **Retried, not fire-and-forget.** If the harness is closed when the print ends, undelivered messages stay in the file
   and are retried every 30 s for a day. A print that ended while the server was down is found on the next start.
 - **A cancel sends one too**, including a `cancel_print` call: the person approved it, and the thread that is waiting
-  may not be the one that cancelled.
+  may not be the one that cancelled. So does a removal from the queue, unless the waiting thread did it itself and
+  passed `notify_thread_id` to `remove_from_queue`.
 - Only prints that went through `start_print` or `queue_print` are watched.
 
 ## Complaints and feature requests
@@ -120,7 +121,8 @@ work:
 - `show_card` draws what the person asked to see: the live `queue`, `printers`, `filament` or a `model`. Printers and
   filament are snapshots from the tool result; ask for another reading to refresh them.
 
-In the queue, drag a print or use its arrows to change its position. **Print...** opens the timing and confirmation
+In the queue, drag a print or use its arrows to change its position. The bin takes it out of the queue, after a second
+press; the print's own card has **Remove** for the same. **Print...** opens the timing and confirmation
 controls for one job. Choose **Now** or **Later**, check the displayed time, clear the bed and check the filament.
 Only the final **Bed clear** button starts or schedules the job; on a request still waiting, it also approves it.
 **Unschedule** keeps the job queued. The cards read the server every 10 s on the server computer; elsewhere their

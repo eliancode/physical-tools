@@ -1,5 +1,5 @@
 //! The cards' door: the viewer app shows a print request or the queue live and lets the person approve, decline,
-//! reorder and start with a "bed is clear" button.
+//! reorder, remove and start with a "bed is clear" button.
 //!
 //! The app cannot go through the harness for this (T3 Code refuses tool calls once the thread has stopped, which is
 //! the normal case when a print ends), so it talks to the server. A click is the person's own statement that the
@@ -17,6 +17,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use physical_device::DeviceLookup;
 use physical_printing::{PrintError, PrintService};
+use physical_types::event::Actor;
 use physical_types::printing::PrintRequestState;
 use physical_types::{DeviceId, PrintRequestId};
 use serde::Deserialize;
@@ -44,6 +45,7 @@ pub fn card_router(
         .route("/viewer/queue/approve", post(approve).options(preflight))
         .route("/viewer/queue/decline", post(decline).options(preflight))
         .route("/viewer/queue/reorder", post(reorder).options(preflight))
+        .route("/viewer/queue/remove", post(remove).options(preflight))
         .route(
             "/viewer/queue/unschedule",
             post(unschedule).options(preflight),
@@ -268,6 +270,23 @@ async fn reorder(State(card): State<Card>, headers: HeaderMap, body: Bytes) -> R
     }
 }
 
+/// The person took a waiting print out of the queue. One that has started meanwhile is refused, not stopped.
+async fn remove(State(card): State<Card>, headers: HeaderMap, body: Bytes) -> Response {
+    let input: Decision = match card.body(&headers, &body) {
+        Ok(v) => v,
+        Err(refused) => return refused,
+    };
+    let id = PrintRequestId::from(input.request_id.as_str());
+    match card.printing.remove_from_queue(&id, Actor::Person).await {
+        Ok(_) => card.queue(Some(&input.request_id)).await,
+        Err(PrintError::Refused(_)) => refuse(
+            StatusCode::CONFLICT,
+            "This print is no longer waiting in the queue.",
+        ),
+        Err(e) => print_refusal(e),
+    }
+}
+
 #[derive(Deserialize)]
 struct Unschedule {
     device_id: String,
@@ -406,6 +425,28 @@ mod tests {
             assert_eq!(resp.status(), status);
         }
         assert_eq!(f.printing.called(), vec!["reorder".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn the_person_removes_a_waiting_print_only_with_the_token_and_never_a_running_one() {
+        let f = Fixture::new();
+        let queued = f.put_request("dev_one", PrintRequestState::Approved);
+        let running = f.put_request("dev_one", PrintRequestState::Running);
+        for (id, token, status) in [
+            (&queued, "no", StatusCode::FORBIDDEN),
+            (&queued, "secret", StatusCode::OK),
+            (&running, "secret", StatusCode::CONFLICT),
+        ] {
+            let body = json!({"token": token, "request_id": id.to_string()});
+            let resp = router(&f)
+                .oneshot(post("/viewer/queue/remove", "application/json", body))
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), status);
+        }
+        let state = |id| f.printing.state_of(id);
+        assert_eq!(state(&queued), Some(PrintRequestState::Cancelled));
+        assert_eq!(state(&running), Some(PrintRequestState::Running));
     }
 
     #[tokio::test]

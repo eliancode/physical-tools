@@ -56,7 +56,8 @@ print, queue or decline. Then stop and tell the person the request is ready.
 
 ONE CARD PER PRINT
 File once, when the design is ready: check drafts yourself, do not file them.
-If a filed print has to change, withdraw_print_request the old one first.
+If a filed print has to change, withdraw_print_request the old one first (or
+remove_from_queue, once it is queued).
 No other tool draws anything, so say what you see in words. Only when the
 person asks to see the queue, the printers, the filament or the model, call
 show_card, once.
@@ -83,6 +84,9 @@ good.
 The person can reorder the queue themselves on the queue card, or ask you to
 (reorder_queue, with your thread id). When a message says your print moved, that
 is their decision: do not change the order back.
+They can remove a queued print there too, or ask you to (remove_from_queue, with
+your thread id); it needs no approval. It cannot be undone, so take out another
+thread's print only when the person asks. cancel_print is for a running print.
 
 WHEN THE TOOLS GET IN YOUR WAY
 Call file_feedback, without asking first, when a tool fails or surprises you,

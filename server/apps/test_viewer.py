@@ -277,6 +277,38 @@ class Viewer(unittest.TestCase):
         self.assertEqual([url.split("/")[-1] for url, _ in self.posts], ["reorder", "unschedule"])
         self.assertEqual(self.posts[1][1]["device_id"], "b")
 
+    def test_removing_a_queued_job_takes_a_second_press(self):
+        self.snapshot["printers"][0]["state"] = "printing"
+        self.result("queue")
+        remove = self.app.get_by_role("button", name="Remove from queue: Base")
+        remove.click()
+        expect(self.app.locator(".confirm")).to_contain_text("Remove Base from the queue?")
+        self.app.get_by_role("button", name="Keep").click()
+        expect(remove).to_be_focused()
+        remove.click()
+        self.assertEqual(self.posts, [])
+        self.snapshot["queue"].pop()
+        self.app.get_by_role("button", name="Remove", exact=True).click()
+        expect(self.app.locator("#status")).to_have_text("Removed from queue")
+        self.assertEqual(
+            self.posts, [("https://mock.invalid/queue/remove", {"request_id": "2", "token": "fixture"})]
+        )
+        expect(self.app.locator(".job")).to_have_count(1)
+        # The last job can go too, with nothing left to reorder.
+        expect(self.app.get_by_role("button", name="Remove from queue: Knob")).to_be_enabled()
+        expect(self.app.get_by_role("button", name="Move up: Knob")).to_have_count(0)
+
+    def test_a_queued_print_is_removed_on_its_own_card(self):
+        job = self.snapshot["queue"][0]
+        self.snapshot["request"] = {**job, "state": "approved"}
+        self.result("model", [{"positions": [0, 0, 0, 3, 0, 0, 0, 3, 0]}], name="Knob", request_id="1")
+        self.app.get_by_role("button", name="Remove from queue: Knob").click()
+        self.snapshot["queue"].pop(0)
+        self.snapshot["request"]["state"] = "cancelled"
+        self.app.get_by_role("button", name="Remove", exact=True).click()
+        expect(self.app.locator("#status")).to_have_text("Cancelled")
+        self.assertEqual([url.split("/")[-1] for url, _ in self.posts], ["remove"])
+
     def test_narrow_cards_without_webgl(self):
         self.page.set_viewport_size({"width": 320, "height": 760})
         self.page.route("https://cdn.jsdelivr.net/**", lambda r: r.abort())
@@ -345,7 +377,7 @@ class Card(Viewer):
         app = self.page.frames[-1]
         expect(app.locator("#status")).to_have_text("Live")
         expect(app.locator("html")).to_have_attribute("data-theme", "dark")
-        self.assertGreater(app.evaluate("innerHeight"), 150)
+        app.wait_for_function("innerHeight > 150")
         # T3 Code closes a card whose document loads twice.
         self.assertEqual(self.page.evaluate("[loads, opened]"), [1, 1])
         app.evaluate("window.kept = true")
