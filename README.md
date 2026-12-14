@@ -5,6 +5,13 @@
   </picture>
 </h1>
 
+**Install with your agent.** Paste this into a T3 Code thread:
+
+```text
+Install https://github.com/eliancode/physicals in T3 Code.
+If I have several T3 Code devices, ask me which ones first.
+```
+
 **Design and 3D print parts from a [T3 Code](https://github.com/pingdotgg/t3code) chat.**
 physicals is a local MCP server that lets your agent write a CAD model, slice it and run your printer.
 You can rotate the model, inspect each layer and decide when to print without leaving the thread.
