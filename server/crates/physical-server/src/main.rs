@@ -6,7 +6,6 @@ mod config;
 mod demo;
 mod desktop;
 mod notify;
-mod queue;
 mod serve;
 mod wiring;
 
@@ -46,17 +45,6 @@ enum Command {
         #[arg(long)]
         config: Option<PathBuf>,
     },
-    /// Show what is printing, what is queued and what needs review. Changes nothing.
-    Queue {
-        /// Show a desktop notification instead, for a keyboard shortcut or the app launcher.
-        #[arg(long)]
-        notify: bool,
-        /// Base URL of the server. Defaults to the configured listen address.
-        #[arg(long)]
-        url: Option<String>,
-        #[arg(long)]
-        config: Option<PathBuf>,
-    },
     /// Print the JSON Schema of the client-facing API and event types.
     PrintSchema,
 }
@@ -84,11 +72,6 @@ async fn main() -> ExitCode {
         }
         Command::Health { url, config } => commands::health(url, config.as_deref()).await,
         Command::Doctor { config } => commands::doctor(config.as_deref()),
-        Command::Queue {
-            notify,
-            url,
-            config,
-        } => queue::show(url, config.as_deref(), notify).await,
         Command::PrintSchema => commands::print_schema().map(|()| true),
     };
     match outcome {

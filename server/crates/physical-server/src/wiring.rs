@@ -152,7 +152,8 @@ pub async fn build_app(config: &Config) -> anyhow::Result<App> {
         INSTRUCTIONS.to_string(),
         vec![viewer.resource(&card_token)],
     )
-    .merge(viewer.router());
+    .merge(viewer.router())
+    .merge(viewer.queue_page(printing.clone(), registry.clone()));
     if may_start {
         mcp = mcp.merge(card_router(printing.clone(), registry.clone(), &card_token));
     }

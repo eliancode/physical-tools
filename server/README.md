@@ -8,14 +8,13 @@ The Rust server of physical-tools. Overview: [../README.md](../README.md). Desig
 cargo build --release -p physical-server
 PHYSICAL_CONFIG=path/to/server.toml ./target/release/physical-server run     # or: physical-server run --demo
 physical-server health      # one-screen summary of a running server
-physical-server queue       # the print queue; --notify shows it as a desktop notification
 physical-server doctor      # config, data dir, project roots, orca/python3/tailscale
 physical-server print-schema  # JSON Schema of the HTTP API and event types
 deploy/install.sh [--enable]   # systemd user service
 ```
 
 Config: `~/.config/physical-tools/server.toml` (see `crates/physical-server/src/config.rs`). It listens on `127.0.0.1:7878`
-and, with `tailscale = true`, on the tailnet address. Never `0.0.0.0`. `roots` lists the folders agents may use
+and, with `tailscale = true`, on the tailnet address. Never `0.0.0.0`. `/` is the print queue as a read-only page. `roots` lists the folders agents may use
 (default `~/Repos`), and `[permissions] mode` (default `plan`) sets what they may do without a refusal.
 
 Agents run in T3 Code, which connects to the MCP endpoint at `http://127.0.0.1:7878/mcp` (Streamable HTTP, JSON

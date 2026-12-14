@@ -126,16 +126,14 @@ clear, print it" button (`notify-send`, from libnotify). Switch it off or point 
 
 ### Look at the queue without an agent
 
-    physical-server queue            # in a terminal: what is printing, queued and waiting for review
-    physical-server queue --notify   # the same as a desktop notification
+The server shows the live queue as a page at <http://localhost:7878>. In T3 Code, press `Ctrl+Shift+J` to open the
+browser panel beside the thread and enter `localhost:7878`; nothing is sent to the model. It is then listed under
+**Recently used** in that project.
 
-The installer also adds **Print queue** to your app launcher. For one key press, bind the second command. On Omarchy,
-in `~/.config/hypr/bindings.lua`:
+For a button in a project, add an action to it in T3 Code with the preview URL `http://localhost:7878` and **open
+preview** on. The action needs a command; `true` does nothing.
 
-    o.bind("SUPER + ALT + P", "Print queue", os.getenv("HOME") .. "/.local/bin/physical-server queue --notify")
-
-In plain Hyprland: `bind = SUPER ALT, P, exec, ~/.local/bin/physical-server queue --notify`. Both only read; starting
-a print still takes the card or the "Bed is clear" notification.
+The page is read only. To start or change a print, use its card in the chat.
 
 The queue card in the chat keeps its secret in `viewer-token` in the data directory.
 

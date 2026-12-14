@@ -65,7 +65,7 @@ impl Desktop for NotifySend {
 }
 
 /// Notification bodies may be read as markup, and titles come from agents.
-pub(crate) fn plain(s: &str) -> String {
+fn plain(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")

@@ -79,8 +79,8 @@ When the job ends, the server updates the spool balance and [messages the origin
 
 > **Agent** &nbsp; The knob finished printing. Does it slide on, and does the flat catch when you turn it?
 
-To check the queue without asking anyone, open **Print queue** in your app launcher, run `physical-server queue`, or
-[bind it to a key](server/docs/install.md#look-at-the-queue-without-an-agent).
+**To check the queue without asking the agent**, press `Ctrl+Shift+J` in T3 Code and open
+[`localhost:7878`](server/docs/install.md#look-at-the-queue-without-an-agent).
 
 ## Set up T3 Code
 

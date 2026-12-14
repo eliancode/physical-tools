@@ -6,16 +6,19 @@
 //! paging through a large G-code does not parse it again per page.
 
 use super::parse_input;
+use crate::queue::snapshot;
 use crate::{McpResource, Tool, ToolContext, ToolError};
 use async_trait::async_trait;
 use axum::extract::{Query, State};
 use axum::http::{StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use physical_device::DeviceLookup;
 use physical_gcode::preview;
+use physical_printing::PrintService;
 use physical_store::BlobStore;
 use physical_types::permissions::Capability;
 use serde::Deserialize;
@@ -95,12 +98,44 @@ impl ViewerApp {
             .route("/viewer/app", get(current_app))
             .with_state(self.clone())
     }
+
+    /// The print queue as a page of its own at `/`, for a person to open in a browser, such as T3 Code's browser
+    /// panel. No model is involved. It has no card token, so it can only read, from `/queue.json`.
+    pub fn queue_page(
+        &self,
+        printing: Arc<dyn PrintService>,
+        devices: Arc<dyn DeviceLookup>,
+    ) -> Router {
+        let page: Arc<str> = self
+            .html
+            .replace("'__VIEWER_STANDALONE__'", "'yes'")
+            .replace("'__VIEWER_QUEUE_TOKEN__'", "''")
+            .replace(
+                "<title>Physical viewer</title>",
+                "<title>Print queue</title>",
+            )
+            .into();
+        Router::new()
+            .route("/", get(move || async move { Html(page.to_string()) }))
+            .route("/queue.json", get(queue_json))
+            .with_state((printing, devices))
+    }
 }
 
 #[derive(Deserialize)]
 struct Have {
     #[serde(default)]
     have: String,
+}
+
+async fn queue_json(
+    State((printing, devices)): State<(Arc<dyn PrintService>, Arc<dyn DeviceLookup>)>,
+) -> Response {
+    // No CORS header: only the page this server serves can read the answer in a browser.
+    match snapshot(printing.as_ref(), devices.as_ref()).await {
+        Ok(queue) => Json(queue).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
 }
 
 async fn current_app(State(app): State<ViewerApp>, Query(q): Query<Have>) -> Response {
@@ -226,6 +261,7 @@ mod tests {
     use axum::body::{Body, to_bytes};
     use axum::http::Request;
     use physical_types::permissions::PermissionMode;
+    use physical_types::printing::PrintRequestState;
     use tower::ServiceExt;
 
     fn cube_stl() -> Vec<u8> {
@@ -308,6 +344,32 @@ mod tests {
         let csp = r.meta.unwrap()["ui"]["csp"].clone();
         assert_eq!(csp["resourceDomains"], json!(["https://cdn.jsdelivr.net"]));
         assert_eq!(csp["connectDomains"], json!(["http://127.0.0.1:7878"]));
+    }
+
+    #[tokio::test]
+    async fn the_queue_page_reads_the_queue_and_holds_no_token() {
+        let f = Fixture::new();
+        let id = f.put_request("dev_one", PrintRequestState::Approved);
+        let deps = f.deps();
+        let page = ViewerApp::new("http://127.0.0.1:7878").queue_page(deps.printing, deps.devices);
+        let get = async |uri: &str| {
+            let resp = page
+                .clone()
+                .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+            assert!(!resp.headers().contains_key("access-control-allow-origin"));
+            let body = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+            String::from_utf8(body.to_vec()).unwrap()
+        };
+        let html = get("/").await;
+        assert!(html.contains("var STANDALONE = 'yes' === 'yes'"));
+        assert!(html.contains("<title>Print queue</title>"));
+        // Without the token nothing on this page can approve or start a print.
+        assert!(html.contains("var QUEUE_TOKEN = '';"));
+        let queue: Value = serde_json::from_str(&get("/queue.json").await).unwrap();
+        assert_eq!(queue["queue"][0]["request_id"], id.to_string());
     }
 
     #[tokio::test]

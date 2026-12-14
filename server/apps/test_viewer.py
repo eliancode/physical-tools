@@ -407,5 +407,31 @@ class Card(Viewer):
         expect(self.heading()).to_have_text("Print queue")
 
 
+class QueuePage(unittest.TestCase):
+    """The workbench as the server serves it at `/`: a page of its own, with no host and no token."""
+
+    setUpClass = classmethod(Viewer.setUpClass.__func__)
+    tearDownClass = classmethod(Viewer.tearDownClass.__func__)
+
+    def test_shows_the_live_queue_with_nothing_to_press(self):
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        errors = []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        snapshot = {
+            "printers": [{"device_id": "a", "name": "Studio", "state": "idle"}],
+            "queue": [{"request_id": "1", "device_id": "a", "title": "Knob", "material": "PLA"}],
+            "awaiting_review": [{"request_id": "2", "device_id": "a", "title": "Base", "material": "PLA"}],
+        }
+        html = WORKBENCH.replace("'__VIEWER_STANDALONE__'", "'yes'").replace("'__VIEWER_QUEUE_TOKEN__'", "''")
+        page.route("https://mock.invalid/", lambda r: r.fulfill(content_type="text/html", body=html))
+        page.route("https://mock.invalid/queue.json", lambda r: r.fulfill(json=snapshot))
+        page.goto("https://mock.invalid/")
+        expect(page.locator(".job .title")).to_have_text(["Knob", "Base"])
+        expect(page.locator("#status")).to_have_text("Live")
+        expect(page.locator("#queue button")).to_have_count(0)
+        self.assertEqual(errors, [])
+
+
 if __name__ == "__main__":
     unittest.main()

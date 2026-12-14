@@ -354,7 +354,9 @@ body.full .stage{flex:1;height:auto}
 
   // ---------- JSON-RPC over postMessage ----------
   var nextId = 1, pending = new Map();
-  function send(msg) { window.parent.postMessage(msg, '*'); }
+  // Opened as a page of its own (T3 Code's browser panel): no host to talk to, and the queue to read only.
+  var STANDALONE = '__VIEWER_STANDALONE__' === 'yes';
+  function send(msg) { if (!STANDALONE) window.parent.postMessage(msg, '*'); }
   function notify(method, params) { send({ jsonrpc: '2.0', method: method, params: params || {} }); }
   function request(method, params) {
     var id = nextId++;
@@ -1116,13 +1118,13 @@ body.full .stage{flex:1;height:auto}
   }
 
   async function refreshQueue() {
-    if (ui.queue.hidden || !QUEUE_TOKEN || queue.reading || queue.sending || queue.dragged || document.hidden) return;
+    if (ui.queue.hidden || !(QUEUE_TOKEN || STANDALONE) || queue.reading || queue.sending || queue.dragged || document.hidden) return;
     var q = queue, revision = q.revision;
     q.reading = true;
     try {
       var query = { token: QUEUE_TOKEN };
       if (q.only) query.request_id = q.only;
-      var r = await fetch(QUEUE_URL + '?' + new URLSearchParams(query));
+      var r = await fetch(STANDALONE ? '/queue.json' : QUEUE_URL + '?' + new URLSearchParams(query), { cache: 'no-store' });
       var data = await readJson(r);
       // Only an up-to-date read can enable actions. Never race an earlier poll against a write.
       if (q !== queue || revision !== q.revision || q.dragged) return;
@@ -1133,7 +1135,8 @@ body.full .stage{flex:1;height:auto}
       if (q !== queue || revision !== q.revision || q.dragged) return;
       q.live = false;
       q.selected = null;
-      q.offline = q.only ? 'The buttons work on the computer the server runs on. Or tell your agent: \u201cprint it, the bed is clear\u201d.'
+      q.offline = STANDALONE ? 'The server is not answering. This page keeps trying.' :
+        q.only ? 'The buttons work on the computer the server runs on. Or tell your agent: \u201cprint it, the bed is clear\u201d.'
         : 'Queue unavailable. Open this card on the server computer or ask to see the queue again.';
     } finally {
       q.reading = false;
@@ -1525,17 +1528,17 @@ body.full .stage{flex:1;height:auto}
       return;
     }
     heading('list', 'Print queue', data ? data.queue.length + ' queued' : 'Physical tools');
-    status(queue.sending ? 'Saving\u2026' : queue.live ? 'Live' : queue.offline || !QUEUE_TOKEN ? 'Read only' : 'Connecting\u2026',
+    status(queue.sending ? 'Saving\u2026' : queue.live ? 'Live' : queue.offline || !(QUEUE_TOKEN || STANDALONE) ? 'Read only' : 'Connecting\u2026',
       queue.live ? 'good' : '', queue.live ? 'tick' : 'clock');
     if (queue.offline) {
       var note = el('div', 'notice');
       note.append(icon('alert'), el('span', 'grow', queue.offline), button('Retry', false, refreshQueue));
       box.append(note);
-    } else if (!QUEUE_TOKEN) {
+    } else if (!QUEUE_TOKEN && !STANDALONE) {
       box.append(el('div', 'footnote', 'This server shows a snapshot only. Print controls are unavailable.'));
     }
     if (!data) {
-      if (!queue.offline && QUEUE_TOKEN) box.append(el('div', 'progress', 'Reading the queue\u2026'));
+      if (!queue.offline && (QUEUE_TOKEN || STANDALONE)) box.append(el('div', 'progress', 'Reading the queue\u2026'));
       else if (queue.receipt) box.append(el('p', 'footnote', queue.receipt));
       return;
     }
@@ -1552,8 +1555,8 @@ body.full .stage{flex:1;height:auto}
     }
     if (queue.live && data.queue.length && !queue.selected) {
       var canMove = box.querySelector('.up');
-      box.append(el('p', 'footnote', (canMove ? 'Drag jobs or use the arrows to reorder. ' : '') +
-        'Unscheduled jobs wait for you to start them.'));
+      box.append(el('p', 'footnote', STANDALONE ? 'Read only. To start or change a print, use its card in the chat.' :
+        (canMove ? 'Drag jobs or use the arrows to reorder. ' : '') + 'Unscheduled jobs wait for you to start them.'));
     }
     if (!queue.sending && queue.refocus) {
       var { id, direction } = queue.refocus;
@@ -1572,7 +1575,7 @@ body.full .stage{flex:1;height:auto}
     var terminal = result.request && ['done', 'failed', 'declined', 'cancelled', 'expired'].includes(result.request.state);
     queue = { data: result.queue ? result : null, request: terminal ? result.request : null, receipt, revision: 0 };
     renderQueue();
-    if (QUEUE_TOKEN) {
+    if (QUEUE_TOKEN || STANDALONE) {
       refreshQueue();
       queue.timer = setInterval(refreshQueue, 10000);
     }
@@ -1657,7 +1660,8 @@ body.full .stage{flex:1;height:auto}
   }
 
   // ---------- start ----------
-  request('ui/initialize', {
+  if (STANDALONE) showResult({ structuredContent: { viewer: { kind: 'queue' } } });
+  else request('ui/initialize', {
     protocolVersion: '2026-01-26',
     appInfo: { name: 'physical-viewer', version: '1' },
     appCapabilities: { availableDisplayModes: ['inline', 'fullscreen'] }
