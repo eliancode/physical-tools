@@ -187,11 +187,11 @@ class Viewer(unittest.TestCase):
         time.fill("21:05")
         self.page.evaluate(
             """notify('host-context-changed', {theme: 'dark', styles: {variables: {
-              '--font-sans': 'monospace', '--color-background-primary': '#101020'
+              '--font-sans': 'monospace', '--color-text-primary': '#e0e0ff'
             }}})"""
         )
         expect(self.app.get_by_role("heading", name="Print queue")).to_have_css("font-family", "monospace")
-        expect(self.app.locator("body")).to_have_css("background-color", "rgb(16, 16, 32)")
+        expect(self.app.locator("body")).to_have_css("color", "rgb(224, 224, 255)")
         expect(time).to_have_value("21:05")
         self.assertEqual(self.posts, [])
 
@@ -308,6 +308,83 @@ class Viewer(unittest.TestCase):
         self.app.get_by_role("button", name="Remove", exact=True).click()
         expect(self.app.locator("#status")).to_have_text("Cancelled")
         self.assertEqual([url.split("/")[-1] for url, _ in self.posts], ["remove"])
+
+    def theme(self, appearance, accent, **colors):
+        """The host switches to a theme, the way T3 Code says it: its accent comes as the ring, "info" stays blue."""
+        variables = {"--color-ring-primary": accent, "--color-background-info": "#3b82f6"}
+        variables |= {"--color-" + name.replace("_", "-"): value for name, value in colors.items()}
+        self.page.evaluate(
+            """([theme, variables]) => {
+              frame.style.colorScheme = theme;
+              notify('host-context-changed', {theme, styles: {variables}});
+            }""",
+            [appearance, variables],
+        )
+        self.app.wait_for_function(
+            "accent => getComputedStyle(document.documentElement).getPropertyValue('--accent-fill') === accent",
+            arg=accent,
+        )
+
+    def test_any_host_theme_colours_the_card(self):
+        self.result("queue")
+        self.app.locator(".job .action").first.click()
+        start = self.app.get_by_text("Bed clear, print now")
+        for appearance, accent, rgb, text in [
+            ("dark", "#e8d44d", "rgb(232, 212, 77)", "0 0 0"),
+            ("light", "#0b5d4e", "rgb(11, 93, 78)", "1 1 1"),
+            ("dark", "#b0b0b0", "rgb(176, 176, 176)", "0 0 0"),
+        ]:
+            self.theme(appearance, accent)
+            expect(start).to_have_css("background-color", rgb)
+            expect(start).to_have_css("color", f"color(srgb-linear {text})")
+        # The thread's background, which may be a picture, shows through.
+        expect(self.app.locator("body")).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+
+    def test_toolpaths_follow_the_theme_and_stay_distinct(self):
+        layer = {"index": 0, "z": 1, "paths": [{"t": "wall", "pts": [0, 0, 9, 0, 9, 9, 0, 9, 0, 0]}]}
+        self.result("gcode", [{"layer_count": 1, "layers": [layer]}])
+        expect(self.app.locator("#layerLabel")).to_have_text("Layer 1 / 1", timeout=15000)
+        swatches = """[...document.querySelectorAll('#legend button')].map(b => {
+          b.setAttribute('aria-pressed', true);
+          return getComputedStyle(b, ':before').backgroundColor;
+        })"""
+        for accent, rgb in [
+            ("#8800ff", "rgb(136, 0, 255)"),
+            ("#00b894", "rgb(0, 184, 148)"),
+            ("#ff5a36", "rgb(255, 90, 54)"),
+        ]:
+            self.theme("dark", accent)
+            colors = self.app.evaluate(swatches)
+            self.assertEqual(colors[0], rgb)
+            self.assertEqual(len(set(colors)), 5, colors)
+        # A grey accent would look like "other".
+        self.theme("dark", "#a3a3a3", text_secondary="#a3a3a3")
+        self.assertEqual(len(set(self.app.evaluate(swatches))), 5)
+
+    def test_the_open_model_is_recoloured(self):
+        self.result("model", [{"positions": [0, 0, 0, 30, 0, 0, 0, 30, 0]}], name="Plate")
+        expect(self.app.locator("#progress")).to_be_hidden(timeout=15000)
+        self.app.get_by_role("button", name="Top").click()
+
+        def middle():
+            self.page.wait_for_timeout(400)
+            shot = self.app.locator("#view").screenshot()
+            return self.page.evaluate(
+                """async png => {
+                  const image = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob());
+                  const c = new OffscreenCanvas(1, 1).getContext('2d');
+                  c.drawImage(image, -Math.round(image.width / 2 - 20), -Math.round(image.height / 2 + 20));
+                  return [...c.getImageData(0, 0, 1, 1).data];
+                }""",
+                base64.b64encode(shot).decode(),
+            )
+
+        self.theme("dark", "#ff2020")
+        red = middle()
+        self.assertGreater(red[0], 2 * red[2], red)
+        self.theme("dark", "#2020ff")
+        blue = middle()
+        self.assertGreater(blue[2], 2 * blue[0], blue)
 
     def test_narrow_cards_without_webgl(self):
         self.page.set_viewport_size({"width": 320, "height": 760})
