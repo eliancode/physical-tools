@@ -1,12 +1,12 @@
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/amp-dark.svg">
-    <img src="docs/images/amp-light.svg" width="100%" alt="physical-tools: 3D printing for coding agents in T3 Code. An orange replacement volume knob on an amplifier.">
+    <img src="docs/images/amp-light.svg" width="100%" alt="physicals: 3D printing for coding agents in T3 Code. An orange replacement volume knob on an amplifier.">
   </picture>
 </h1>
 
 **Design and 3D print parts from a [T3 Code](https://github.com/pingdotgg/t3code) chat.**
-physical-tools is a local MCP server that lets your agent write a CAD model, slice it and run your printer.
+physicals is a local MCP server that lets your agent write a CAD model, slice it and run your printer.
 You can rotate the model, inspect each layer and decide when to print without leaving the thread.
 
 Printing, the queue and filament tracking work today. **CAD is in active development.** Already have an STL or 3MF? Start with [slicing](#inspect-the-layers).
@@ -86,8 +86,8 @@ You'll need Linux with systemd, Rust, [uv](https://docs.astral.sh/uv/), `jq` and
 1. [Configure your printer](server/docs/install.md#describe-your-printer) and install the server. Keep its access code outside the repo.
 
    ```sh
-   git clone https://github.com/eliancode/physical-tools
-   cd physical-tools/server
+   git clone https://github.com/eliancode/physicals
+   cd physicals/server
    deploy/install.sh --dry-run
    deploy/install.sh --enable
    physical-server doctor
