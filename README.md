@@ -79,6 +79,9 @@ When the job ends, the server updates the spool balance and [messages the origin
 
 > **Agent** &nbsp; The knob finished printing. Does it slide on, and does the flat catch when you turn it?
 
+To check the queue without asking anyone, open **Print queue** in your app launcher, run `physical-server queue`, or
+[bind it to a key](server/docs/install.md#look-at-the-queue-without-an-agent).
+
 ## Set up T3 Code
 
 You'll need Linux with systemd, Rust, [uv](https://docs.astral.sh/uv/), `jq` and an [OrcaSlicer](https://github.com/SoftFever/OrcaSlicer) AppImage in `~/Applications`.

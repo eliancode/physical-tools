@@ -31,6 +31,7 @@ ACCESS_CODE_FILE="$CONF_DIR/cc2.access_code"
 DATA_DIR="$HOME/.local/share/physical-tools"
 BIN_DIR="$HOME/.local/bin"
 UNIT_DIR="$CONF_BASE/systemd/user"
+APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 UNIT="physical-server.service"
 PRINTER_ENV="$CONF_DIR/printer.env"
 CLAUDE_SETTINGS="$HOME/.claude/settings.json"
@@ -121,6 +122,23 @@ else
   echo unknown > "$DATA_DIR/installed-revision"
   install -Dm755 "$TARGET_DIR/release/physical-server" "$BIN_DIR/physical-server"
   say "installed $BIN_DIR/physical-server"
+fi
+
+# The "Print queue" entry in the app launcher: the queue as a notification, without asking an agent.
+say "add Print queue to the app launcher ($APP_DIR/physical-queue.desktop)"
+if [ "$DRY" -eq 0 ]; then
+  mkdir -p "$APP_DIR"
+  cat > "$APP_DIR/physical-queue.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Print queue
+Comment=Show what the 3D printer is doing and what is queued
+Exec="$BIN_DIR/physical-server" queue --notify
+Icon=printer
+Terminal=false
+Categories=Utility;
+Keywords=3d;printer;physical;
+DESKTOP
 fi
 
 # ---- b. CAD worker ---------------------------------------------------------------------------------------------------

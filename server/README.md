@@ -8,6 +8,7 @@ The Rust server of physical-tools. Overview: [../README.md](../README.md). Desig
 cargo build --release -p physical-server
 PHYSICAL_CONFIG=path/to/server.toml ./target/release/physical-server run     # or: physical-server run --demo
 physical-server health      # one-screen summary of a running server
+physical-server queue       # the print queue; --notify shows it as a desktop notification
 physical-server doctor      # config, data dir, project roots, orca/python3/tailscale
 physical-server print-schema  # JSON Schema of the HTTP API and event types
 deploy/install.sh [--enable]   # systemd user service

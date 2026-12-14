@@ -124,6 +124,19 @@ clear, print it" button (`notify-send`, from libnotify). Switch it off or point 
     desktop = false                 # no notification
     notify_send = "/path/to/notify-send"
 
+### Look at the queue without an agent
+
+    physical-server queue            # in a terminal: what is printing, queued and waiting for review
+    physical-server queue --notify   # the same as a desktop notification
+
+The installer also adds **Print queue** to your app launcher. For one key press, bind the second command. On Omarchy,
+in `~/.config/hypr/bindings.lua`:
+
+    o.bind("SUPER + ALT + P", "Print queue", os.getenv("HOME") .. "/.local/bin/physical-server queue --notify")
+
+In plain Hyprland: `bind = SUPER ALT, P, exec, ~/.local/bin/physical-server queue --notify`. Both only read; starting
+a print still takes the card or the "Bed is clear" notification.
+
 The queue card in the chat keeps its secret in `viewer-token` in the data directory.
 
 ## Known weakness
