@@ -136,6 +136,14 @@ the measurements behind each result. The viewer loads three.js from a CDN and pa
 app-only `preview_data` tool, and from `GET /viewer/data` on this server when the thread that made the view has stopped
 (T3 Code then refuses tool calls; this fallback needs a browser on the same machine); tool results are compact (pages of about 175 KB, not the whole file).
 
+**Cards follow the theme.** Every colour in `viewer.html` comes from the style variables the host sends, also in the 3D
+view, and a theme change recolours open cards. Nothing names a theme. T3 Code sends an app only part of a theme, so:
+
+- The accent is the focus ring's colour (`--color-ring-primary`), which T3 Code's themes keep equal to their accent.
+  `--color-background-info` is the same blue in every theme; do not use it as the accent.
+- Corners and fonts are the ones T3 Code sends. A theme's own CSS (square corners, gradients) does not reach an app.
+- The page has no background, so the thread shows through, including a theme's background picture.
+
 **Cards update themselves.** T3 Code saves a card's HTML with the message, so without help a card would stay as it was
 on the day it was made. What it saves is therefore a small shell (`server/apps/card.html`) with the workbench
 (`viewer.html`) inside. The shell asks this server for the current workbench (`GET /viewer/app`) when the card opens

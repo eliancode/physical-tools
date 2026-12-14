@@ -77,8 +77,10 @@ body.full iframe{height:100dvh}
     toApp(m);
   }
 
-  // The inner frame has a fixed height inline and fills the screen in fullscreen.
+  // The inner frame has a fixed height inline and fills the screen in fullscreen. Its background stays see-through only
+  // while this page has the same light or dark scheme as the workbench.
   function setFull() {
+    document.documentElement.style.colorScheme = context.theme || '';
     var full = context.displayMode === 'fullscreen';
     document.body.classList.toggle('full', full);
     if (frame && full) frame.style.height = '';
