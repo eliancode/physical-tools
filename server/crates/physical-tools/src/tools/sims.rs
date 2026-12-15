@@ -406,6 +406,8 @@ impl Tool for SimulatorInfo {
             "env_path": store.env_dir(&entry.id).display().to_string(),
             "approx_size_mb": entry.approx_size_mb,
             "usage_notes": entry.usage.notes,
+            // Any engine's script can write this for motion and plots, so every entry carries it.
+            "result_json_format": physical_sim_results::native::GUIDE,
         }))
     }
 }

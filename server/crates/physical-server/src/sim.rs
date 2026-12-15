@@ -1158,13 +1158,15 @@ fn show_result(path: PathBuf, fields: &[String], json: bool) -> anyhow::Result<b
         r.times.len(),
         r.time_unit
     );
-    let b = r.bbox.or_unit();
-    println!(
-        "size {:.4} x {:.4} x {:.4}",
-        b.max[0] - b.min[0],
-        b.max[1] - b.min[1],
-        b.max[2] - b.min[2]
-    );
+    let b = r.bbox;
+    if !b.is_empty() {
+        println!(
+            "size {} x {} x {}",
+            significant(b.max[0] - b.min[0]),
+            significant(b.max[1] - b.min[1]),
+            significant(b.max[2] - b.min[2])
+        );
+    }
     for o in &r.objects {
         let role = serde_json::to_value(o.role)?;
         println!(

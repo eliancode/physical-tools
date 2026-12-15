@@ -8,6 +8,18 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::{Component, Path};
 
+/// How to write the JSON result format and plot CSVs, for agents (`simulator_info` gives it).
+pub const GUIDE: &str = "Write a .json file: {\"format\": \"physical-sim-result\", \"version\": 1, \"times\": \
+[t0, t1, ...], \"time_unit\": \"s\", \"bodies\": [{\"name\": \"lid\", \"shape\": SHAPE, \"poses\": [[x, y, z, qw, \
+qx, qy, qz] per time]}], \"particles\": [{\"name\": \"foam\", \"radius\": r, \"positions\": [[x, y, z, x, y, z, \
+...] per time]}], \"series\": [{\"name\": \"force\", \"x_label\": \"displacement\", \"x_unit\": \"mm\", \
+\"y_label\": \"force\", \"y_unit\": \"N\", \"x\": [...], \"y\": [...]}]}. SHAPE is {\"type\": \"box\", \
+\"size\": [x, y, z]}, {\"type\": \"sphere\", \"radius\": r}, {\"type\": \"capsule\" or \"cylinder\", \"radius\": \
+r, \"length\": l} along the body's z, or {\"type\": \"mesh\", \"path\": \"part.stl\"} next to the JSON in the \
+body's frame. Z up, the model's units, full sizes (not half). bodies, particles and series are each optional. \
+For a plot alone a .csv works too: the first column is x, every other column a series, units in brackets in \
+the header (`displacement [mm],force [N]`).";
+
 /// Most bodies in one result.
 pub const MAX_BODIES: usize = 256;
 /// Most particles in one set, per step.
