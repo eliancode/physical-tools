@@ -15,6 +15,7 @@ mod memory;
 mod preview;
 mod print;
 mod show;
+mod simulation_card;
 mod sims;
 mod slice;
 
@@ -113,6 +114,7 @@ pub fn standard_registry(deps: ToolDeps) -> ToolRegistry {
         Arc::new(sims::SimulationStatus::new(&deps)),
         Arc::new(sims::CancelSimulation::new(&deps)),
         Arc::new(sims::CleanSimulatorCache::new(&deps)),
+        Arc::new(simulation_card::ShowSimulation::new(&deps)),
     ];
     for t in tools {
         r.register(t).expect("the standard tool names are unique");
@@ -166,7 +168,7 @@ mod tests {
     use physical_types::permissions::{Capability, PermissionMode};
 
     /// Every standard tool and the capability it must need, in name order. A new tool must be added here on purpose.
-    const EXPECTED: [(&str, Capability); 35] = [
+    const EXPECTED: [(&str, Capability); 36] = [
         ("add_spool", Capability::ManageFilament),
         ("cad_build", Capability::RunCad),
         ("cancel_print", Capability::StartPrint),
@@ -195,6 +197,7 @@ mod tests {
         ("reorder_queue", Capability::RequestPrint),
         ("run_simulation", Capability::Simulate),
         ("show_card", Capability::ReadDevices),
+        ("show_simulation", Capability::ReadWorkspace),
         ("simulation_status", Capability::ReadWorkspace),
         ("simulator_info", Capability::ReadWorkspace),
         ("slice_model", Capability::Slice),
@@ -252,6 +255,7 @@ mod tests {
             "list_filament",
             "list_presets",
             "show_card",
+            "show_simulation",
             "list_simulators",
             "simulator_info",
             "simulation_status",
@@ -282,10 +286,10 @@ mod tests {
         }
     }
 
-    /// Every tool with a card adds one to the chat on each call, so only the print request and `show_card` (asked for
-    /// by the person) have one.
+    /// Every tool with a card adds one to the chat on each call, so only the print request and the two `show_` tools
+    /// (called when there is something for the person to see) have one.
     #[test]
-    fn only_the_print_request_and_show_card_draw_a_card() {
+    fn only_the_print_request_and_the_show_tools_draw_a_card() {
         let listed = Fixture::new().registry().describe();
         let with_card: Vec<&str> = listed
             .iter()
@@ -295,7 +299,10 @@ mod tests {
             })
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(with_card, ["file_print_request", "show_card"]);
+        assert_eq!(
+            with_card,
+            ["file_print_request", "show_card", "show_simulation"]
+        );
     }
 
     /// Reading, designing, slicing, filing and filament work never approves, cancels, reorders or starts anything
@@ -361,7 +368,8 @@ mod tests {
                 let granted = mode.capabilities().contains(&cap);
                 // A granted tool that refuses its sample on purpose (an install that is already there, a cancel of
                 // a run that does not exist) must refuse with its own error, not with a permission refusal.
-                const REFUSES_SAMPLE: [&str; 2] = ["install_simulator", "cancel_simulation"];
+                const REFUSES_SAMPLE: [&str; 3] =
+                    ["install_simulator", "cancel_simulation", "show_simulation"];
                 // The expectations behind the matrix, spelled out.
                 let expected = match (mode, cap) {
                     (

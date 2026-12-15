@@ -10,9 +10,9 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// Most numbers a converted result may hold (positions, values and displacements over all steps). Above it, fewer
-/// steps are kept.
-pub const MAX_NUMBERS: usize = 40_000_000;
+/// Most numbers a converted result may hold (positions, values, displacements, poses and particles over all steps).
+/// Mesh results keep fewer steps to stay below it; other results above it are refused. About 60 MB as JSON.
+pub const MAX_NUMBERS: usize = 6_000_000;
 
 /// Most triangles of the outer surface.
 pub const MAX_SURFACE_TRIANGLES: usize = 3_000_000;
@@ -107,6 +107,13 @@ pub fn convert(req: &Request) -> Result<SimResult, ResultError> {
         result.objects.push(o);
     }
     result.compute_bbox();
+    let n = result.number_count();
+    if n > MAX_NUMBERS {
+        return Err(ResultError::Request(format!(
+            "the result holds {n} numbers; the card takes at most {MAX_NUMBERS}. Write fewer steps, fewer \
+             particles or a coarser mesh for the picture"
+        )));
+    }
     Ok(result)
 }
 
@@ -529,6 +536,30 @@ fn point_vectors(ds: &Dataset, step: usize, name: &str) -> Result<Vec<[f64; 3]>,
 }
 
 impl SimResult {
+    /// How many numbers the bulk arrays hold, which is what the card has to fetch.
+    pub fn number_count(&self) -> usize {
+        let objects: usize = self
+            .objects
+            .iter()
+            .map(|o| {
+                o.positions.len()
+                    + o.triangles.len()
+                    + o.strips.len()
+                    + o.values.values().flatten().map(Vec::len).sum::<usize>()
+                    + o.displacement.iter().map(Vec::len).sum::<usize>()
+            })
+            .sum();
+        let bodies: usize = self.bodies.iter().map(|b| b.poses.len()).sum();
+        let particles: usize = self
+            .particles
+            .iter()
+            .flat_map(|p| &p.positions)
+            .map(Vec::len)
+            .sum();
+        let series: usize = self.series.iter().map(|s| s.x.len() * 2).sum();
+        objects + bodies + particles + series
+    }
+
     /// The largest displacement length on any object and step, for choosing a deformation scale.
     pub fn max_displacement(&self) -> f64 {
         self.objects

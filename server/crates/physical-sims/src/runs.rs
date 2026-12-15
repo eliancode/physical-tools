@@ -63,7 +63,7 @@ pub const MAX_ASSUMPTIONS_CHARS: usize = 400;
 
 /// Why a run exists. Every run states it, so the person can see on the card why the agent spent the time, and the
 /// result is read against the right question.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Purpose {
     /// What the run should find out, such as "Does the clip hold 20 N without yielding?".
     pub question: String,

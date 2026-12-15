@@ -791,6 +791,13 @@ pub fn sample_input(f: &Fixture, tool: &str) -> serde_json::Value {
             "assumptions": "Test only.",
         }),
         "cancel_simulation" => json!({"run_id": "run_missing"}),
+        "show_simulation" => json!({
+            "view": "field",
+            "title": "Fake result",
+            "results": [{"run_id": "run_missing", "path": at("result.vtu")}],
+            "verdict": "ok",
+            "reason": "Test only.",
+        }),
         other => panic!("no sample input for {other}"),
     }
 }

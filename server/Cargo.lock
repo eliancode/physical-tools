@@ -3017,6 +3017,7 @@ dependencies = [
  "physical-device",
  "physical-gcode",
  "physical-printing",
+ "physical-sim-results",
  "physical-sims",
  "physical-store",
  "physical-types",
