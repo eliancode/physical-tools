@@ -85,6 +85,30 @@ Decisions:
   passed `notify_thread_id` to `remove_from_queue`.
 - Only prints that went through `start_print` or `queue_print` are watched.
 
+## The memory of the physical world
+
+Agents in different threads and projects know nothing of each other, but they share one printer, one shelf of filament
+and one room. So the server keeps one memory of the physical world for the whole machine: short observations, one fact
+each, such as how a print turned out, which objects exist and where, how the printer or a filament behaves.
+
+- `recall_observations` returns them newest first. With `project` (the project's folder) it returns that project's
+  observations and the machine-wide ones; `kind` and `query` narrow it.
+- `record_observation` adds one, with a `kind` (`print`, `object`, `printer`, `filament`, `workshop`, `other`) and at
+  most 500 characters of text. With `project` it belongs to that project; without, to the whole machine.
+- **The server writes what it knows for certain**: every print that finishes, fails or is stopped part-way, with its
+  title, printer, weight and time (`by: server`). It cannot see the part, so how it turned out is the agent's line,
+  from the person or a photo. A print that ends while the server is down is not recorded.
+- **Free to use, like feedback.** Every permission mode grants `memory`; the briefing tells agents to read it before
+  designing or printing and to record facts without asking.
+- **A plain file**, `observations.jsonl` in the data directory (default `~/.local/share/physical-tools/`), one JSON
+  object per line, outside any repository. The person may read or edit it by hand; a line that is not an observation is
+  skipped. The part's README stays the detailed log; this is the short, shared one. It is the first step towards
+  digital twins (see the [roadmap](roadmap.md)).
+
+```sh
+jq -r '[.at, .kind, .project // "machine", .text] | @tsv' ~/.local/share/physical-tools/observations.jsonl
+```
+
 ## Complaints and feature requests
 
 Agents are the main users of these tools, so they can say what is wrong with them: `file_feedback` takes a `kind`

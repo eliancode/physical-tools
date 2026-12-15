@@ -39,13 +39,16 @@ pub enum Capability {
     Camera,
     /// Report and read complaints and feature requests about physical-tools. Every mode grants it.
     Feedback,
+    /// Record and read observations of the physical world, shared by every thread on this machine. Every mode
+    /// grants it.
+    Memory,
 }
 
 /// A named bundle of auto-permissions the person picks from. The person may also tick capabilities one by one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionMode {
-    /// Read-only apart from feedback; design, filament and print requests are refused.
+    /// Read-only apart from feedback and the memory of the physical world; design, filament and print requests are refused.
     Ask,
     /// Design freely (workspace, CAD, slicing, simulation) and manage filament; print requests are refused.
     Design,
@@ -56,7 +59,7 @@ pub enum PermissionMode {
 impl PermissionMode {
     pub fn capabilities(self) -> BTreeSet<Capability> {
         use Capability::*;
-        let mut s: BTreeSet<_> = [ReadWorkspace, ReadDevices, Feedback].into();
+        let mut s: BTreeSet<_> = [ReadWorkspace, ReadDevices, Feedback, Memory].into();
         if matches!(self, PermissionMode::Design | PermissionMode::Plan) {
             s.extend([WriteWorkspace, RunCad, Slice, Simulate, ManageFilament]);
         }

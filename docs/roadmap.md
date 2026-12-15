@@ -5,6 +5,12 @@ can be dropped. If you want to work on something listed, open an issue first so 
 
 ## Not built yet
 
+- **Digital twins.** The next big direction: a model of the person's physical world (the printers, the parts that
+  exist, the room) that agents can reason and simulate against. It starts small, with the shared
+  [memory of the physical world](agents.md#the-memory-of-the-physical-world): a plain list of observations every
+  thread on the machine reads and adds to. How that grows into a structured twin (objects with geometry, where they
+  are, links to their CAD and prints) is open.
+
 - **Simulation.** The intent is to offer simulation (structural, thermal, and so on) as tools like the rest, using
   existing free, ideally open-source engines installed for agents rather than custom solvers. No simulation tools
   ship today; the `simulate` capability exists but nothing uses it.

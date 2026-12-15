@@ -11,6 +11,7 @@ mod devices;
 mod feedback;
 mod filament;
 mod manage;
+mod memory;
 mod preview;
 mod print;
 mod show;
@@ -44,6 +45,8 @@ pub struct ToolDeps {
     pub callbacks: Option<Arc<dyn crate::PrintCallbacks>>,
     /// Where `file_feedback` appends what agents report.
     pub feedback_file: PathBuf,
+    /// The memory of the physical world (`record_observation`, `recall_observations`).
+    pub world: Arc<crate::WorldLog>,
 }
 
 /// The MCP App for previews, the queue, printers and filament (`apps/viewer.html`).
@@ -65,7 +68,7 @@ pub(crate) fn viewer_meta() -> Value {
 }
 
 /// The tool set: the device and slicer reads, `cad_build`, `slice_model`, the print requests and decisions, the
-/// filament tools and the feedback tools. See the module docs for which capability each one needs.
+/// filament tools, the feedback tools and the memory of the physical world. See the module docs for which capability each one needs.
 pub fn standard_registry(deps: ToolDeps) -> ToolRegistry {
     let mut r = ToolRegistry::new();
     let tools: Vec<Arc<dyn crate::Tool>> = vec![
@@ -94,6 +97,8 @@ pub fn standard_registry(deps: ToolDeps) -> ToolRegistry {
         Arc::new(preview::PreviewData::new(&deps)),
         Arc::new(feedback::FileFeedback::new(&deps)),
         Arc::new(feedback::ListFeedback::new(&deps)),
+        Arc::new(memory::RecordObservation::new(&deps)),
+        Arc::new(memory::RecallObservations::new(&deps)),
     ];
     for t in tools {
         r.register(t).expect("the standard tool names are unique");
@@ -147,7 +152,7 @@ mod tests {
     use physical_types::permissions::{Capability, PermissionMode};
 
     /// Every standard tool and the capability it must need, in name order. A new tool must be added here on purpose.
-    const EXPECTED: [(&str, Capability); 25] = [
+    const EXPECTED: [(&str, Capability); 27] = [
         ("add_spool", Capability::ManageFilament),
         ("cad_build", Capability::RunCad),
         ("cancel_print", Capability::StartPrint),
@@ -165,6 +170,8 @@ mod tests {
         ("printer_status", Capability::ReadDevices),
         ("queue_print", Capability::StartPrint),
         ("queue_status", Capability::ReadDevices),
+        ("recall_observations", Capability::Memory),
+        ("record_observation", Capability::Memory),
         ("remove_from_queue", Capability::RequestPrint),
         ("remove_spool", Capability::ManageFilament),
         ("reorder_queue", Capability::RequestPrint),
@@ -322,7 +329,10 @@ mod tests {
                 let expected = match (mode, cap) {
                     (
                         _,
-                        Capability::ReadDevices | Capability::ReadWorkspace | Capability::Feedback,
+                        Capability::ReadDevices
+                        | Capability::ReadWorkspace
+                        | Capability::Feedback
+                        | Capability::Memory,
                     ) => true,
                     (_, Capability::Camera) => false,
                     (PermissionMode::Ask, _) => false,
