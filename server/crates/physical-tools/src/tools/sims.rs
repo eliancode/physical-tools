@@ -7,9 +7,9 @@ use crate::workspace;
 use crate::{Tool, ToolContext, ToolError};
 use async_trait::async_trait;
 use physical_sims::{
-    Catalog, DEFAULT_TIMEOUT, InstallOpts, MAX_TIMEOUT, Progress, Receipt, RunManager, RunRequest,
-    RunView, SimError, SimStatus, Simulator, Status, Store, disk_usage, gc, install, last_install,
-    uninstall,
+    Catalog, DEFAULT_TIMEOUT, InstallOpts, MAX_TIMEOUT, Progress, Purpose, Receipt, RunManager,
+    RunRequest, RunView, SimError, SimStatus, Simulator, Status, Store, disk_usage, gc, install,
+    last_install, uninstall,
 };
 use physical_types::permissions::Capability;
 use serde::Deserialize;
@@ -689,6 +689,9 @@ struct RunInput {
     #[serde(default)]
     args: Vec<String>,
     cwd: String,
+    question: String,
+    decision: String,
+    assumptions: String,
     timeout_s: Option<u64>,
     wait_s: Option<u64>,
 }
@@ -701,7 +704,10 @@ impl Tool for RunSimulation {
     fn description(&self) -> &str {
         "Run one program of an installed simulator in a folder of the project and return the result, with \
          `program` one of the simulator's programs (see `simulator_info`) and `args` passed as given, with no \
-         shell. `cwd` is an absolute path to an existing folder inside the project, where the program runs \
+         shell. Simulate only when the run answers a real question about the part (see the briefing): every run \
+         states its `question`, the `decision` that depends on the answer, and its `assumptions` (load, fixation, \
+         material values for the weak layer direction, safety factor), each short; the person sees them on the \
+         card. `cwd` is an absolute path to an existing folder inside the project, where the program runs \
          and where its output files appear; the result lists the files it created or changed. Running never \
          installs: a simulator that is not installed is refused with an error that tells you to call \
          `install_simulator` first, and nothing is downloaded. The call waits up to `wait_s` (default 60, max \
@@ -717,10 +723,13 @@ impl Tool for RunSimulation {
                 "program": {"type": "string", "description": "A program of the simulator, a bare name such as `ccx`."},
                 "args": {"type": "array", "items": {"type": "string"}, "description": "Arguments, one string each. Default []."},
                 "cwd": {"type": "string", "description": "Absolute path of the project folder to run in, such as `/home/me/Repos/bracket/sim/study1`."},
+                "question": {"type": "string", "maxLength": 200, "description": "What the run should find out, such as `Does the clip hold 20 N without yielding?`."},
+                "decision": {"type": "string", "maxLength": 200, "description": "What changes depending on the answer, such as `If not, add a rib`."},
+                "assumptions": {"type": "string", "maxLength": 400, "description": "Load, fixation and material values, such as `20 N at the tip, base fixed, PETG E=1.9 GPa across layers, safety factor 2`."},
                 "timeout_s": {"type": "integer", "minimum": 1, "maximum": 86400, "description": "Time limit in seconds. Default 600."},
                 "wait_s": {"type": "integer", "minimum": 0, "maximum": 300, "description": "Seconds to wait for the run to end. Default 60."}
             },
-            "required": ["simulator", "program", "cwd"],
+            "required": ["simulator", "program", "cwd", "question", "decision", "assumptions"],
             "additionalProperties": false
         })
     }
@@ -753,6 +762,11 @@ impl Tool for RunSimulation {
                 args: input.args,
                 cwd,
                 timeout,
+                purpose: Purpose {
+                    question: input.question,
+                    decision: input.decision,
+                    assumptions: input.assumptions,
+                },
             })
             .await
             .map_err(|e| sim_error(&e))?;

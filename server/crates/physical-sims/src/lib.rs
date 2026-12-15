@@ -19,8 +19,8 @@ pub use install::{
     uninstall_frees, verify,
 };
 pub use runs::{
-    DEFAULT_TIMEOUT, FileChange, FileKind, LogPaths, MAX_TIMEOUT, RunManager, RunRecord,
-    RunRequest, RunState, RunView, running_runs,
+    DEFAULT_TIMEOUT, FileChange, FileKind, LogPaths, MAX_ASSUMPTIONS_CHARS, MAX_PURPOSE_CHARS,
+    MAX_TIMEOUT, Purpose, RunManager, RunRecord, RunRequest, RunState, RunView, running_runs,
 };
 pub use status::{SimStatus, Status};
 pub use store::{

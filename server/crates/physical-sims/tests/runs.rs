@@ -2,8 +2,9 @@
 //! uses its own temporary store and working folder.
 
 use physical_sims::{
-    Catalog, DEFAULT_TIMEOUT, FileKind, MAX_TIMEOUT, Receipt, RunManager, RunRecord, RunRequest,
-    RunState, SimError, Status, Store, install, running_runs, uninstall,
+    Catalog, DEFAULT_TIMEOUT, FileKind, MAX_ASSUMPTIONS_CHARS, MAX_TIMEOUT, Purpose, Receipt,
+    RunManager, RunRecord, RunRequest, RunState, SimError, Status, Store, install, running_runs,
+    uninstall,
 };
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -112,7 +113,41 @@ fn request(program: &str, cwd: &Path, timeout: Duration) -> RunRequest {
         args: vec![],
         cwd: cwd.to_path_buf(),
         timeout,
+        purpose: purpose(),
     }
+}
+
+fn purpose() -> Purpose {
+    Purpose {
+        question: "Does it work?".into(),
+        decision: "If not, fix it.".into(),
+        assumptions: "A test.".into(),
+    }
+}
+
+#[tokio::test]
+async fn a_run_without_its_purpose_is_refused_and_nothing_starts() {
+    let f = fixture();
+    let m = manager(&f, 2);
+    for blank in ["question", "decision", "assumptions"] {
+        let mut req = request("work", &f.work, Duration::from_secs(10));
+        match blank {
+            "question" => req.purpose.question = "  ".into(),
+            "decision" => req.purpose.decision = String::new(),
+            _ => req.purpose.assumptions = "x".repeat(MAX_ASSUMPTIONS_CHARS + 1),
+        }
+        let err = m.start(req).await.unwrap_err();
+        assert!(
+            matches!(&err, SimError::InvalidRequest(m) if m.contains(&format!("`{blank}`"))),
+            "{blank}: {err}"
+        );
+    }
+    assert!(m.list(10).unwrap().is_empty());
+    let ok = m
+        .start(request("work", &f.work, Duration::from_secs(10)))
+        .await
+        .unwrap();
+    assert_eq!(ok.purpose.unwrap().question, "Does it work?");
 }
 
 #[tokio::test]
@@ -448,6 +483,7 @@ fn write_run(f: &Fixture, id: &str, pid: Option<u32>, pid_start_time: Option<u64
         simulator_version: "1.0".into(),
         program: "work".into(),
         args: vec![],
+        purpose: None,
         cwd: f.work.clone(),
         state: RunState::Running,
         pid,

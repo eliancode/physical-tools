@@ -55,6 +55,65 @@ const POLL: Duration = Duration::from_millis(500);
 /// Executables listed in an error message, at most.
 const PROGRAMS_LISTED: usize = 30;
 
+/// Longest `question` and `decision` of a run, in characters.
+pub const MAX_PURPOSE_CHARS: usize = 200;
+
+/// Longest `assumptions` of a run, in characters.
+pub const MAX_ASSUMPTIONS_CHARS: usize = 400;
+
+/// Why a run exists. Every run states it, so the person can see on the card why the agent spent the time, and the
+/// result is read against the right question.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Purpose {
+    /// What the run should find out, such as "Does the clip hold 20 N without yielding?".
+    pub question: String,
+    /// What changes depending on the answer, such as "If not, add a rib and go to 4 walls.".
+    pub decision: String,
+    /// Load, fixation and material values the model uses, such as "20 N on the tip, base fixed, PETG E=2.1 GPa
+    /// across layers, safety factor 2".
+    pub assumptions: String,
+}
+
+impl Purpose {
+    /// Checks that each part is there and short. The limits keep the card readable.
+    pub fn check(&self) -> Result<(), SimError> {
+        let mut problems = Vec::new();
+        for (name, text, max) in [
+            ("question", &self.question, MAX_PURPOSE_CHARS),
+            ("decision", &self.decision, MAX_PURPOSE_CHARS),
+            ("assumptions", &self.assumptions, MAX_ASSUMPTIONS_CHARS),
+        ] {
+            let n = text.trim().chars().count();
+            if n == 0 {
+                problems.push(format!("`{name}` is empty"));
+            } else if n > max {
+                problems.push(format!(
+                    "`{name}` has {n} characters, at most {max} are allowed"
+                ));
+            }
+        }
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(SimError::InvalidRequest(format!(
+                "every run says why it exists: {}. Give the `question` the run answers, the `decision` that \
+                 depends on the answer, and the `assumptions` (load, fixation, material values, safety factor), \
+                 each short. If no answer would change the design, the material or the print orientation, do not \
+                 run it.",
+                problems.join("; ")
+            )))
+        }
+    }
+
+    fn trimmed(&self) -> Purpose {
+        Purpose {
+            question: self.question.trim().to_string(),
+            decision: self.decision.trim().to_string(),
+            assumptions: self.assumptions.trim().to_string(),
+        }
+    }
+}
+
 /// A request to run one program of a simulator's environment.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RunRequest {
@@ -68,6 +127,8 @@ pub struct RunRequest {
     /// Serialized as seconds. Must be more than zero and at most [`MAX_TIMEOUT`].
     #[serde(default = "default_timeout", with = "seconds")]
     pub timeout: Duration,
+    /// Why the run exists. Required: a run without it is refused.
+    pub purpose: Purpose,
 }
 
 fn default_timeout() -> Duration {
@@ -154,6 +215,9 @@ pub struct RunRecord {
     pub timeout_s: f64,
     /// Something the agent should know about the run, such as an outdated install.
     pub warning: Option<String>,
+    /// Why the run exists. `None` only in records written before runs had to say why.
+    #[serde(default)]
+    pub purpose: Option<Purpose>,
     pub files_changed: Vec<FileChange>,
     pub files_changed_truncated: bool,
 }
@@ -227,6 +291,7 @@ impl RunManager {
         let inner = &self.inner;
         let store = &inner.store;
         let entry = inner.catalog.require(&req.simulator)?.clone();
+        req.purpose.check()?;
         let _gate = inner.start_gate.lock().await;
 
         let warning = match install::status(store, &entry).status {
@@ -341,6 +406,7 @@ impl RunManager {
             signal: None,
             timeout_s: req.timeout.as_secs_f64(),
             warning,
+            purpose: Some(req.purpose.trimmed()),
             files_changed: Vec::new(),
             files_changed_truncated: false,
         };

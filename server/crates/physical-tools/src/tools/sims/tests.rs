@@ -9,8 +9,63 @@ use serde_json::{Value, json};
 
 async fn call(f: &Fixture, name: &str, input: Value) -> Result<Value, ToolError> {
     f.registry()
-        .invoke(&f.ctx(PermissionMode::Design), name, input)
+        .invoke(
+            &f.ctx(PermissionMode::Design),
+            name,
+            with_purpose(name, input),
+        )
         .await
+}
+
+/// Every run says why it exists; the tests that are not about that add a purpose here.
+fn with_purpose(name: &str, mut input: Value) -> Value {
+    if name == "run_simulation"
+        && let Some(o) = input.as_object_mut()
+    {
+        for (k, v) in [
+            ("question", "Does it run?"),
+            ("decision", "If not, fix the input."),
+            ("assumptions", "A test run."),
+        ] {
+            o.entry(k).or_insert(json!(v));
+        }
+    }
+    input
+}
+
+#[tokio::test]
+async fn a_run_must_say_why() {
+    let f = Fixture::new();
+    let input = json!({"simulator": "fake", "program": "work", "cwd": ws(&f), "question": "Q?",
+                       "decision": "D.", "assumptions": ""});
+    let err = f
+        .registry()
+        .invoke(&f.ctx(PermissionMode::Design), "run_simulation", input)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, ToolError::InvalidInput(m) if m.contains("`assumptions` is empty")),
+        "{err:?}"
+    );
+    let missing = json!({"simulator": "fake", "program": "work", "cwd": ws(&f)});
+    let err = f
+        .registry()
+        .invoke(&f.ctx(PermissionMode::Design), "run_simulation", missing)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, ToolError::InvalidInput(m) if m.contains("question")),
+        "{err:?}"
+    );
+    assert!(f.sims.runs.list(10).unwrap().is_empty());
+    let ok = call(
+        &f,
+        "run_simulation",
+        json!({"simulator": "fake", "program": "work", "cwd": ws(&f), "wait_s": 30}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(ok["purpose"]["decision"], "If not, fix the input.");
 }
 
 fn ws(f: &Fixture) -> String {
@@ -385,7 +440,7 @@ async fn ask_mode_refuses_install_and_run() {
         ),
     ] {
         let err = r
-            .invoke(&f.ctx(PermissionMode::Ask), name, input)
+            .invoke(&f.ctx(PermissionMode::Ask), name, with_purpose(name, input))
             .await
             .unwrap_err();
         assert!(

@@ -8,8 +8,8 @@ use crate::config;
 use clap::{Args, Subcommand};
 use physical_sims::{
     Catalog, DEFAULT_TIMEOUT, DiskUsage, FileChange, FileKind, InstallOpts, InstallOutcome,
-    LastInstall, LogPaths, Phase, Progress, Receipt, RunManager, RunRecord, RunRequest, RunState,
-    RunView, SimError, SimStatus, Simulator, Status, Store, disk_usage, last_install,
+    LastInstall, LogPaths, Phase, Progress, Purpose, Receipt, RunManager, RunRecord, RunRequest,
+    RunState, RunView, SimError, SimStatus, Simulator, Status, Store, disk_usage, last_install,
 };
 use serde::Serialize;
 use std::fs::File;
@@ -113,6 +113,15 @@ pub enum SimCommand {
         /// Time limit in seconds (at most 86400). The run is stopped when it is reached.
         #[arg(long, default_value_t = DEFAULT_TIMEOUT_SECS)]
         timeout: u64,
+        /// What the run should find out (at most 200 characters). Every run says why it exists.
+        #[arg(long)]
+        question: String,
+        /// What changes depending on the answer (at most 200 characters).
+        #[arg(long)]
+        decision: String,
+        /// Load, fixation and material values the model uses (at most 400 characters).
+        #[arg(long)]
+        assumptions: String,
         /// Start the run and return at once. `sim status <run_id>` shows its result later.
         #[arg(long)]
         detach: bool,
@@ -196,6 +205,9 @@ pub async fn run(command: SimCommand) -> bool {
             args,
             cwd,
             timeout,
+            question,
+            decision,
+            assumptions,
             detach,
             supervise,
             cfg,
@@ -207,6 +219,11 @@ pub async fn run(command: SimCommand) -> bool {
                     args,
                     cwd,
                     timeout,
+                    purpose: Purpose {
+                        question,
+                        decision,
+                        assumptions,
+                    },
                     detach,
                     supervise,
                 };
@@ -579,6 +596,7 @@ struct RunOpts {
     args: Vec<String>,
     cwd: Option<PathBuf>,
     timeout: u64,
+    purpose: Purpose,
     detach: bool,
     /// This process is the background supervisor of a detached run.
     supervise: bool,
@@ -600,6 +618,7 @@ async fn run_program(sims: &Sims, opts: RunOpts) -> anyhow::Result<bool> {
             args: opts.args.clone(),
             cwd,
             timeout: Duration::from_secs(opts.timeout),
+            purpose: opts.purpose.clone(),
         })
         .await?;
     let dir = sims.store.runs_dir().join(&record.id);
@@ -641,6 +660,12 @@ fn detach(sims: &Sims, opts: &RunOpts, cwd: &Path) -> anyhow::Result<bool> {
         .arg(cwd)
         .arg("--timeout")
         .arg(opts.timeout.to_string())
+        .arg("--question")
+        .arg(&opts.purpose.question)
+        .arg("--decision")
+        .arg(&opts.purpose.decision)
+        .arg("--assumptions")
+        .arg(&opts.purpose.assumptions)
         .arg("--config")
         .arg(&sims.config_path)
         .arg("--")
@@ -846,6 +871,11 @@ fn run_status(sims: &Sims, id: &str, json: bool) -> anyhow::Result<bool> {
     );
     field("duration", format_secs(r.duration_s));
     field("cwd", r.cwd.display().to_string());
+    if let Some(p) = &r.purpose {
+        field("question", p.question.clone());
+        field("decision", p.decision.clone());
+        field("assumes", p.assumptions.clone());
+    }
     if let Some(warning) = &r.warning {
         field("warning", warning.clone());
     }
