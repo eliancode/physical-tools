@@ -50,7 +50,7 @@ HOST = """
 const frame = document.querySelector('iframe');
 const send = msg => frame.contentWindow.postMessage({jsonrpc:'2.0', ...msg}, '*');
 const notify = (name, params) => send({method:'ui/notifications/' + name, params});
-let pages = [], initialized = false, loads = 0, opened = 0;
+let pages = [], simPages = {}, initialized = false, loads = 0, opened = 0;
 frame.addEventListener('load', () => loads++);
 window.addEventListener('message', ({data:msg}) => {
   const {id, method, params} = msg;
@@ -60,10 +60,174 @@ window.addEventListener('message', ({data:msg}) => {
   }
   if (method === 'ui/notifications/initialized') initialized = true;
   if (method === 'ui/request-display-mode') send({id, result:params});
-  if (method === 'tools/call') send({id, result:pages[params.arguments.page]});
+  if (method === 'tools/call') {
+    const {sha256, page} = params.arguments;
+    send({id, result: sha256 ? (simPages[sha256] || [])[page] : pages[page]});
+  }
 });
 </script>
 """
+
+
+def sim_pages(sim, per_page=2, split=None):
+    """The pages `physical-sim-result` cuts a result into: a header, then chunks, `per_page` chunks to a page.
+
+    `sim` has times, time_unit, objects (name, role, positions, triangles, strips, values, displacement), fields,
+    bodies (name, shape, poses), particles (name, radius, positions) and series, notes. `split` cuts each array into
+    chunks of that many numbers, so one array arrives over several chunks, each with its start offset.
+    """
+    chunks = []
+
+    def push(head, data):
+        start = 0
+        while True:
+            take = len(data) - start if split is None else min(len(data) - start, split)
+            chunks.append({**head, "start": start, "data": data[start : start + take]})
+            start += take
+            if start >= len(data):
+                break
+
+    objects = sim.get("objects", [])
+    for i, o in enumerate(objects):
+        push({"what": "positions", "object": i}, o["positions"])
+        if o.get("triangles"):
+            push({"what": "triangles", "object": i}, o["triangles"])
+        if o.get("strips"):
+            push({"what": "strips", "object": i}, o["strips"])
+    for i, o in enumerate(objects):
+        for s, d in enumerate(o.get("displacement", [])):
+            push({"what": "displacement", "object": i, "step": s}, d)
+    for f in sim.get("fields", []):
+        for i, o in enumerate(objects):
+            for s, values in enumerate(o.get("values", {}).get(f["name"], [])):
+                push({"what": "values", "object": i, "field": f["name"], "step": s}, values)
+    for i, b in enumerate(sim.get("bodies", [])):
+        push({"what": "poses", "body": i}, b["poses"])
+    for i, p in enumerate(sim.get("particles", [])):
+        for s, positions in enumerate(p["positions"]):
+            push({"what": "particles", "set": i, "step": s}, positions)
+    groups = [chunks[k : k + per_page] for k in range(0, len(chunks), per_page)]
+    header = {
+        "kind": "simulation",
+        "format": "physical-sim-result",
+        "version": 1,
+        "page_count": len(groups) + 1,
+        "times": sim["times"],
+        "time_unit": sim.get("time_unit", "s"),
+        "bbox": sim_bbox(sim),
+        "objects": [
+            {
+                "name": o["name"],
+                "role": o["role"],
+                "vertex_count": len(o["positions"]) // 3,
+                "triangle_count": len(o.get("triangles", [])) // 3,
+                "strip_count": max(len(o.get("strips", [])) - 1, 0),
+                "fields": list(o.get("values", {}).keys()),
+                "has_displacement": bool(o.get("displacement")),
+            }
+            for o in objects
+        ],
+        "fields": sim_fields(sim),
+        "bodies": [{"name": b["name"], "shape": b["shape"]} for b in sim.get("bodies", [])],
+        "particles": [
+            {"name": p["name"], "radius": p["radius"], "count": len(p["positions"][0]) // 3}
+            for p in sim.get("particles", [])
+        ],
+        "series": sim.get("series", []),
+        "notes": sim.get("notes", []),
+        "next_page": 1 if groups else None,
+    }
+    pages = [header]
+    for k, group in enumerate(groups):
+        pages.append({"kind": "simulation", "chunks": group, "next_page": k + 2 if k + 1 < len(groups) else None})
+    return pages
+
+
+def sim_bbox(sim):
+    points = []
+    for o in sim.get("objects", []):
+        if o["role"] != "body":
+            points += [o["positions"][k : k + 3] for k in range(0, len(o["positions"]), 3)]
+    for p in sim.get("particles", []):
+        points += [step[k : k + 3] for step in p["positions"] for k in range(0, len(step), 3)]
+    for b in sim.get("bodies", []):
+        points += [b["poses"][k : k + 3] for k in range(0, len(b["poses"]), 7)]
+    if not points:  # the card always has a frame, as the server's result does
+        return {"min": [0, 0, 0], "max": [1, 1, 1]}
+    return {
+        "min": [min(p[i] for p in points) for i in range(3)],
+        "max": [max(p[i] for p in points) for i in range(3)],
+    }
+
+
+def sim_fields(sim):
+    n = len(sim["times"])
+    out = []
+    for f in sim.get("fields", []):
+        steps = [[] for _ in range(n)]
+        for o in sim.get("objects", []):
+            for s, values in enumerate(o.get("values", {}).get(f["name"], [])):
+                steps[s] += values
+        every = [v for step in steps for v in step]
+        out.append(
+            {
+                "name": f["name"],
+                "label": f["label"],
+                "unit": f["unit"],
+                "range": [min(every), max(every)] if every else [0, 0],
+                "step_ranges": [[min(v), max(v)] if v else [0, 0] for v in steps],
+            }
+        )
+    return out
+
+
+SHA_A, SHA_B = "a" * 64, "b" * 64
+STRESS = {"name": "S_vm", "label": "Stress (von Mises)", "unit": "MPa"}
+TEMPERATURE = {"name": "T", "label": "Temperature", "unit": "K"}
+
+
+def stress_part(size=10.0, scale=1.0, temperature=False):
+    """Two triangles on a square, with stress over two steps; the second step peaks at 120 MPa times `scale`."""
+    values = {"S_vm": [[v * scale for v in step] for step in [[0, 10, 20, 30], [40, 50, 60, 120]]]}
+    if temperature:
+        values["T"] = [[300, 310, 320, 330], [300, 350, 400, 450]]
+    return {
+        "name": "part",
+        "role": "part",
+        "positions": [0, 0, 0, size, 0, 0, 0, size, 0, size, size, 0],
+        "triangles": [0, 1, 2, 1, 3, 2],
+        "values": values,
+    }
+
+
+def variant(sha, label=""):
+    return {"label": label, "args": {"kind": "simulation", "sha256": sha}}
+
+
+def sim_content(view, variants, display=None, summary=None):
+    return {
+        "viewer": {"kind": "simulation", "data_tool": "preview_data", "variants": variants},
+        "view": view,
+        "title": "Bracket under 50 N",
+        "summary": summary
+        or {
+            "question": "Does the bracket hold 50 N?",
+            "decision": "Print it in PETG",
+            "assumptions": "Static load, PETG at 60 MPa",
+            "verdict": "ok",
+            "reason": "Peak stress is below the allowable.",
+        },
+        "display": {
+            "field": None,
+            "scale": {"mode": "auto", "min": None, "max": None, "limit": None},
+            "deform": None,
+            "step": "last",
+            "animate": False,
+            "camera": "iso",
+            "labels": [],
+            **(display or {}),
+        },
+    }
 
 
 class Viewer(unittest.TestCase):
@@ -415,6 +579,182 @@ class Viewer(unittest.TestCase):
         expect(self.app.locator("#error")).to_be_hidden()
         self.assertEqual(self.app.evaluate("document.body.scrollWidth"), 320)
         self.assertEqual(self.posts, [])
+
+    def sim(self, content, pages):
+        """A simulation result. `pages` maps each variant's sha256 to its pages; {"error": text} is a failed page."""
+        self.page.evaluate(
+            """([structuredContent, sims]) => {
+              simPages = Object.fromEntries(Object.entries(sims).map(([sha, list]) => [sha, list.map(p => p.error
+                ? {isError: true, content: [{type: 'text', text: p.error}]} : {structuredContent: p})]));
+              notify('tool-result', { structuredContent });
+            }""",
+            [content, pages],
+        )
+
+    def test_a_field_draws_its_legend_steps_and_fields(self):
+        sim = {"times": [0.0, 1.0], "objects": [stress_part(temperature=True)], "fields": [STRESS, TEMPERATURE]}
+        self.sim(
+            sim_content("field", [variant(SHA_A)], {"field": "S_vm"}), {SHA_A: sim_pages(sim)}
+        )
+        expect(self.app.locator("#progress")).to_be_hidden(timeout=15000)
+        expect(self.app.locator("#view canvas")).to_have_count(1)
+        expect(self.app.locator("#scaleName")).to_have_text("Stress (von Mises)")
+        expect(self.app.locator("#scaleMin")).to_have_text("0 MPa")
+        expect(self.app.locator("#scaleMax")).to_have_text("120 MPa")
+        expect(self.app.locator("#layerLabel")).to_have_text("t = 1 s (2/2)")
+        self.app.get_by_role("slider").press("Home")
+        expect(self.app.locator("#layerLabel")).to_have_text("t = 0 s (1/2)")
+        self.app.locator("#fieldPick").select_option(label="Temperature")
+        expect(self.app.locator("#scaleName")).to_have_text("Temperature")
+        expect(self.app.locator("#scaleMin")).to_have_text("300 K")
+        expect(self.app.locator("#scaleMax")).to_have_text("450 K")
+        self.assertEqual(self.app.locator("#fieldPick option").count(), 2)
+
+    def test_deformed_shape_switches_off_and_on(self):
+        part = stress_part()
+        part["displacement"] = [[0.0] * 12, [0.0, 0.0, 1.0] * 4]
+        sim = {"times": [0.0, 1.0], "objects": [part], "fields": [STRESS]}
+        self.sim(
+            sim_content("field", [variant(SHA_A)], {"field": "S_vm", "deform": {"scale": 25.0}}),
+            {SHA_A: sim_pages(sim)},
+        )
+        deformed = self.app.get_by_role("button", name="Deformed")
+        expect(deformed).to_have_attribute("aria-pressed", "true", timeout=15000)
+        expect(self.app.locator("#deformScale")).to_have_text("×25")
+        deformed.click()
+        expect(deformed).to_have_attribute("aria-pressed", "false")
+        deformed.click()
+        expect(deformed).to_have_attribute("aria-pressed", "true")
+
+    def test_limit_mode_marks_values_over_the_limit(self):
+        sim = {"times": [0.0, 1.0], "objects": [stress_part()], "fields": [STRESS]}
+        display = {"field": "S_vm", "scale": {"mode": "limit", "min": None, "max": None, "limit": 50}}
+        self.sim(sim_content("field", [variant(SHA_A)], display), {SHA_A: sim_pages(sim)})
+        expect(self.app.locator("#scaleMax")).to_have_text("limit 50 MPa", timeout=15000)
+        expect(self.app.locator("#scaleMin")).to_have_text("0 MPa")
+        expect(self.app.locator("#overKey")).to_be_visible()
+        expect(self.app.locator("#overText")).to_have_text("Over 50 MPa")
+        expect(self.app.locator("#overKey .swatch")).to_have_css("background-color", "rgb(255, 0, 160)")
+
+    def test_a_signed_field_is_symmetric_and_a_fixed_scale_is_as_set(self):
+        part = stress_part()
+        part["values"]["S_vm"][0] = [-40, -10, 20, 30]  # the field now runs from -40 to 120
+        sim = {"times": [0.0, 1.0], "objects": [part], "fields": [STRESS]}
+        self.sim(sim_content("field", [variant(SHA_A)], {"field": "S_vm"}), {SHA_A: sim_pages(sim)})
+        expect(self.app.locator("#scaleMin")).to_have_text("-120 MPa", timeout=15000)
+        expect(self.app.locator("#scaleMax")).to_have_text("120 MPa")
+        fixed = {"field": "S_vm", "scale": {"mode": "fixed", "min": 0, "max": 200, "limit": None}}
+        self.sim(sim_content("field", [variant(SHA_A)], fixed), {SHA_A: sim_pages(sim)})
+        expect(self.app.locator("#scaleMin")).to_have_text("0 MPa", timeout=15000)
+        expect(self.app.locator("#scaleMax")).to_have_text("200 MPa")
+        expect(self.app.locator("#overKey")).to_be_hidden()
+
+    def test_a_theme_change_keeps_the_simulation(self):
+        sim = {"times": [0.0, 1.0], "objects": [stress_part()], "fields": [STRESS]}
+        self.sim(sim_content("field", [variant(SHA_A)], {"field": "S_vm"}), {SHA_A: sim_pages(sim)})
+        expect(self.app.locator("#scaleMax")).to_have_text("120 MPa", timeout=15000)
+        self.theme("dark", "#2020ff")
+        self.theme("light", "#0b5d4e")
+        expect(self.app.locator("#view canvas")).to_have_count(1)
+        expect(self.app.locator("#scaleMax")).to_have_text("120 MPa")
+        expect(self.app.locator("#layerLabel")).to_have_text("t = 1 s (2/2)")
+
+    def test_flow_draws_sections_and_streamlines(self):
+        part = {"name": "walls", "role": "part", "positions": [0, 0, 0, 10, 0, 0, 0, 10, 0, 10, 10, 0],
+                "triangles": [0, 1, 2, 1, 3, 2], "values": {"U": [[0, 1, 2, 3]]}}
+        section = {"name": "mid", "role": "section", "positions": [5, 0, 0, 5, 10, 0, 5, 0, 10, 5, 10, 10],
+                   "triangles": [0, 1, 2, 1, 3, 2], "values": {"U": [[1, 2, 3, 4]]}}
+        streamlines = {"name": "streamlines", "role": "streamlines", "positions": [0, 0, 5, 10, 0, 5, 0, 10, 5, 5, 5, 5],
+                       "strips": [0, 2, 4], "values": {"U": [[1, 2, 3, 4]]}}
+        speed = {"name": "U", "label": "Speed", "unit": "m/s"}
+        sim = {"times": [0.0], "objects": [part, section, streamlines], "fields": [speed]}
+        self.sim(sim_content("flow", [variant(SHA_A)], {"field": "U"}), {SHA_A: sim_pages(sim, split=5)})
+        expect(self.app.locator("#eyebrow")).to_have_text("Flow", timeout=15000)
+        expect(self.app.locator("#view canvas")).to_have_count(1)
+        expect(self.app.locator("#scaleMax")).to_have_text("4 m/s")
+        expect(self.app.locator("#controls")).to_be_hidden()
+        expect(self.app.locator("#progress")).to_be_hidden()
+
+    def test_motion_plays_bodies_and_particles_in_time(self):
+        body = {
+            "name": "block",
+            "shape": {"type": "box", "size": [2.0, 2.0, 2.0]},
+            "poses": [v for s in range(3) for v in [5.0 * s, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0]],
+        }
+        cloud = {
+            "name": "sand",
+            "radius": 0.5,
+            "positions": [[float(s), 0, 0, 1, 0, 0, 2, s, 0] for s in range(3)],
+        }
+        sim = {"times": [0.0, 0.01, 0.02], "time_unit": "s", "bodies": [body], "particles": [cloud], "fields": []}
+        self.sim(sim_content("motion", [variant(SHA_A)]), {SHA_A: sim_pages(sim)})
+        expect(self.app.locator("#layerLabel")).to_have_text("t = 0.02 s (3/3)", timeout=15000)
+        expect(self.app.locator("#view canvas")).to_have_count(1)
+        expect(self.app.locator("#scale")).to_be_hidden()
+        self.app.get_by_role("slider").press("Home")
+        self.app.get_by_role("button", name="Play steps").click()
+        expect(self.app.locator("#slider")).to_have_value("2", timeout=10000)
+        expect(self.app.locator("#layerLabel")).to_have_text("t = 0.02 s (3/3)")
+        expect(self.app.get_by_role("button", name="Play steps")).to_be_visible()
+
+    def test_plot_draws_one_path_per_series_and_no_3d_view(self):
+        series = [
+            {"name": "Loading", "x_label": "Displacement", "x_unit": "mm", "y_label": "Force", "y_unit": "N",
+             "x": [0, 1, 2, 3], "y": [0, 10, 15, 20]},
+            {"name": "Unloading", "x_label": "Displacement", "x_unit": "mm", "y_label": "Force", "y_unit": "N",
+             "x": [3, 2, 1, 0], "y": [20, 12, 6, 0]},
+        ]
+        self.sim(
+            sim_content("plot", [variant(SHA_A)]),
+            {SHA_A: sim_pages({"times": [0.0], "series": series})},
+        )
+        expect(self.app.locator("#plot path.series")).to_have_count(2, timeout=15000)
+        expect(self.app.locator("#plot .plot-keys span")).to_have_count(2)
+        expect(self.app.locator("#view canvas")).to_have_count(0)
+        expect(self.app.locator("#viewWrap")).to_be_hidden()
+        self.app.locator("#plot svg").hover(position={"x": 120, "y": 100})
+        expect(self.app.locator("#plot .readout")).to_contain_text("Force (N)")
+
+    def test_compare_puts_variants_side_by_side_on_one_scale(self):
+        small = {"times": [0.0, 1.0], "objects": [stress_part()], "fields": [STRESS]}
+        large = {"times": [0.0, 1.0], "objects": [stress_part(size=20.0, scale=2.0)], "fields": [STRESS]}
+        content = sim_content("compare", [variant(SHA_A, "3 walls"), variant(SHA_B, "5 walls")], {"field": "S_vm"})
+        self.sim(content, {SHA_A: sim_pages(small), SHA_B: sim_pages(large)})
+        expect(self.app.locator(".sim-tag.variant")).to_have_count(2, timeout=15000)
+        expect(self.app.locator(".sim-tag.variant").nth(0)).to_have_text("3 walls")
+        expect(self.app.locator(".sim-tag.variant").nth(1)).to_have_text("5 walls")
+        expect(self.app.locator("#scaleMax")).to_have_text("240 MPa")
+        expect(self.app.locator("#bar")).to_have_count(1)
+        expect(self.app.locator("#view canvas")).to_have_count(1)
+
+    def test_summary_shows_verdict_question_and_notes(self):
+        sim = {"times": [0.0], "series": [{"name": "Force", "x_label": "t", "y_label": "F", "x": [0, 1], "y": [1, 2]}],
+               "notes": ["Averaged cell values to points."]}
+        summary = {"question": "Does the bracket hold 50 N?", "decision": "Print it in PETG",
+                   "assumptions": "Static load", "verdict": "fails", "reason": "Peak stress is above the allowable."}
+        self.sim(sim_content("plot", [variant(SHA_A)], summary=summary), {SHA_A: sim_pages(sim)})
+        expect(self.app.locator("#status")).to_have_text("Fails")
+        expect(self.app.locator("#summary .reason")).to_have_text("Peak stress is above the allowable.")
+        expect(self.app.locator("#summary")).to_contain_text("Does the bracket hold 50 N?")
+        expect(self.app.locator("#summary .footnote")).to_have_text("Averaged cell values to points.")
+
+    def test_a_failed_page_shows_retry(self):
+        sim = {"times": [0.0, 1.0], "objects": [stress_part()], "fields": [STRESS]}
+        pages = sim_pages(sim)
+        pages[1] = {"error": "Page 1 is damaged."}
+        self.sim(sim_content("field", [variant(SHA_A)], {"field": "S_vm"}), {SHA_A: pages})
+        expect(self.app.locator("#error")).to_contain_text("Page 1 is damaged.", timeout=15000)
+        expect(self.app.get_by_role("button", name="Retry")).to_be_visible()
+
+    def test_summary_legend_and_plot_render_without_webgl(self):
+        self.page.route("https://cdn.jsdelivr.net/**", lambda r: r.abort())
+        series = [{"name": "Force", "x_label": "t", "y_label": "F", "x": [0, 1], "y": [1, 2]}]
+        sim = {"times": [0.0, 1.0], "objects": [stress_part()], "fields": [STRESS], "series": series}
+        self.sim(sim_content("field", [variant(SHA_A)], {"field": "S_vm"}), {SHA_A: sim_pages(sim)})
+        expect(self.app.locator("#error")).to_contain_text("3D preview unavailable", timeout=15000)
+        expect(self.app.locator("#scaleMax")).to_have_text("120 MPa")
+        expect(self.app.locator("#summary")).to_contain_text("Does the bracket hold 50 N?")
+        expect(self.app.locator("#plot path.series")).to_have_count(1)
 
 
 class Card(Viewer):
