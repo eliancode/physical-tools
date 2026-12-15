@@ -6,14 +6,19 @@
 //! Readers: VTK XML (`.vtu`, `.vtp`) and legacy (`.vtk`), time series (`.pvd`, `.series`), CalculiX (`.frd`), and
 //! the result format itself as JSON for motion and plots, plus CSV for plots.
 
+pub mod convert;
 pub mod cut;
 pub mod dataset;
 pub mod frd;
 pub mod mesh;
+pub mod native;
 pub mod result;
 pub mod vtk;
 
+pub use convert::{FieldRequest, Request, StreamRequest, convert};
+pub use cut::Plane;
 pub use dataset::{Array, Dataset, Step, cell};
+pub use mesh::Component;
 pub use result::{
     BBox, Body, FieldInfo, Object, ParticleSet, Role, Series, Shape, SimResult, pages,
 };
