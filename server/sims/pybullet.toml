@@ -1,0 +1,34 @@
+id = "pybullet"
+name = "PyBullet"
+version = "3.25"
+summary = "Bullet physics for rigid bodies, joints and contacts, driven from Python (pybullet)."
+domains = ["motion"]
+homepage = "http://bulletphysics.org"
+license = "Zlib"
+gpu = "none"
+approx_size_mb = 570
+platforms = ["linux-64"]
+channels = ["conda-forge"]
+specs = ["pybullet ==3.25", "python 3.12.*"]
+programs = ["python"]
+
+[results]
+formats = ["json"]
+how = 'The script writes result.json in the card format: {"format":"physical-sim-result","version":1,"times":[...],"bodies":[{"name":..,"shape":{"type":"box","size":[..]},"poses":[[x,y,z,qw,qx,qy,qz],...]}]}. Give show_simulation that file.'
+
+[check]
+program = "python"
+args = ["-c", "import glob, json, os, sys; import pybullet as p; c = p.connect(p.DIRECT); p.stepSimulation(); p.disconnect(c); meta = glob.glob(os.path.join(sys.prefix, 'conda-meta', 'pybullet-*.json'))[0]; print('pybullet', json.load(open(meta))['version'], 'step ok')"]
+expect = "pybullet 3.25 step ok"
+
+[usage]
+notes = """
+Input: a Python script that connects to Bullet, loads or creates bodies and steps the world.
+Run: run_simulation with program "python", args ["simulate.py"], cwd = the folder with the script.
+Start: p.connect(p.DIRECT) for a headless run. p.GUI opens a window and fails without a display.
+Loop: p.setGravity(0, 0, -9.81), then p.stepSimulation() once per step. Read p.getBasePositionAndOrientation(id).
+Writes: only what the script writes. Write result.json yourself (format in the results notes).
+Pitfall: quaternions come back as x y z w. Convert to w x y z before writing result.json.
+Pitfall: p.getAPIVersion() returns a number such as 202010061, not the package version. Use conda-meta for the version.
+Pitfall: built-in URDF and mesh files are under pybullet_data.getDataPath(); other paths must be absolute.
+"""

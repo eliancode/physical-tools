@@ -1,0 +1,33 @@
+id = "warp"
+name = "NVIDIA Warp"
+version = "1.20.0"
+summary = "NVIDIA Warp: Python kernels for simulation on CPU or GPU, with meshes, particles and soft bodies."
+domains = ["motion", "softbody"]
+homepage = "https://github.com/NVIDIA/warp"
+license = "Apache-2.0"
+gpu = "optional"
+approx_size_mb = 730
+platforms = ["linux-64"]
+channels = ["conda-forge"]
+specs = ["warp-lang ==1.20.0", "python 3.12.*"]
+programs = ["python"]
+
+[results]
+formats = ["json"]
+how = 'The script writes result.json in the card format: {"format":"physical-sim-result","version":1,"times":[...],"bodies":[{"name":..,"shape":{"type":"box","size":[..]},"poses":[[x,y,z,qw,qx,qy,qz],...]}]}. Give show_simulation that file.'
+
+[check]
+program = "python"
+args = ["-c", "import warp as wp; print(wp.config.version)"]
+expect = "1.20"
+
+[usage]
+notes = """
+Input: a Python script with @wp.kernel functions and wp.array data, run in a loop of wp.launch calls.
+Run: run_simulation with program "python", args ["simulate.py"], cwd = the folder with the script.
+Device: wp.set_device("cpu") always works. "cuda:0" needs the GPU; check wp.get_cuda_device_count() first.
+Writes: only what the script writes. Write result.json yourself (format in the results notes).
+Pitfall: the first launch of each kernel compiles C++ code (about a second here). Warp caches it in ~/.cache/warp.
+Pitfall: wp.init() prints the device list. Parse result.json, not stdout, for the numbers.
+Pitfall: copy arrays to the host with .numpy() before writing. Device arrays are not readable from Python.
+"""
