@@ -52,6 +52,15 @@ enum Command {
     /// Simulation engines: list, install, uninstall, verify and clean the store.
     #[command(subcommand)]
     Sim(sim::SimCommand),
+    /// The print log: each print's metadata and how it turned out, newest first. Off unless `[print_log]` enables it.
+    PrintLog {
+        /// Print the joined log as JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+        /// Config file. Defaults to $PHYSICAL_CONFIG, then ~/.config/physical-tools/server.toml.
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
 }
 
 fn init_logging() {
@@ -79,6 +88,7 @@ async fn main() -> ExitCode {
         Command::Doctor { config } => commands::doctor(config.as_deref()),
         Command::PrintSchema => commands::print_schema().map(|()| true),
         Command::Sim(command) => Ok(sim::run(command).await),
+        Command::PrintLog { json, config } => commands::print_log(json, config.as_deref()).await,
     };
     match outcome {
         Ok(true) => ExitCode::SUCCESS,

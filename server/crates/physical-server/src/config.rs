@@ -22,6 +22,9 @@
 //! dir = "~/.local/share/physical-tools/sims"   # default: <data_dir>/sims; absolute path or ~/
 //! max_parallel_runs = 2          # simulator runs at once, 1..=16
 //!
+//! [print_log]                    # opt-in, off by default: each print's metadata and how it turned out
+//! enabled = false                # true: append to <data_dir>/print-log.jsonl (`physical-server print-log` reads it)
+//!
 //! [[devices]]
 //! id = "dev_cc2"
 //! name = "Centauri Carbon 2"
@@ -73,6 +76,8 @@ pub struct Config {
     pub notify: NotifySection,
     #[serde(default)]
     pub sims: SimsSection,
+    #[serde(default)]
+    pub print_log: PrintLogSection,
 }
 
 /// One printer. Fields are read once `wiring` connects the device registry.
@@ -226,6 +231,15 @@ pub struct NotifySection {
     pub desktop: Option<bool>,
     /// The `notify-send` program for those notifications. Default: `notify-send` from `PATH`.
     pub notify_send: Option<PathBuf>,
+}
+
+/// The opt-in print log. Off unless `enabled` is true.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrintLogSection {
+    /// When true, every print that ends is appended to `<data_dir>/print-log.jsonl`, with how it turned out.
+    #[serde(default)]
+    pub enabled: bool,
 }
 
 /// The root of this checkout, from the crate's manifest directory (`crates/physical-server` is two levels down).
@@ -392,6 +406,11 @@ impl Config {
         }
     }
 
+    /// The print log file: `<data_dir>/print-log.jsonl`.
+    pub fn print_log_file(&self) -> PathBuf {
+        self.data_dir.join("print-log.jsonl")
+    }
+
     /// The simulation manager's store: `[sims] dir`, else `<data_dir>/sims`.
     pub fn sims_dir(&self) -> PathBuf {
         self.sims
@@ -518,6 +537,34 @@ mod tests {
         assert_eq!(c.sims.max_parallel_runs, 4);
         let tilde = parse("[sims]\ndir = \"~/sims\"").unwrap();
         assert_eq!(tilde.sims_dir(), home().join("sims"));
+    }
+
+    #[test]
+    fn print_log_is_off_by_default_and_takes_enabled() {
+        let c = parse("").unwrap();
+        assert!(!c.print_log.enabled);
+        assert_eq!(
+            c.print_log_file(),
+            c.data_dir.join("print-log.jsonl"),
+            "the file sits in the data directory"
+        );
+        assert!(
+            parse("[print_log]\nenabled = true\n")
+                .unwrap()
+                .print_log
+                .enabled
+        );
+        assert!(
+            !parse("[print_log]\nenabled = false\n")
+                .unwrap()
+                .print_log
+                .enabled
+        );
+        assert!(
+            parse("[print_log]\nenable = true\n").is_err(),
+            "typos are refused"
+        );
+        assert!(parse("[print_log]\nenabled = \"yes\"\n").is_err());
     }
 
     #[test]
