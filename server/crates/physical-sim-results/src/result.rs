@@ -68,10 +68,10 @@ impl BBox {
     };
 
     pub fn add(&mut self, p: [f64; 3]) {
-        for i in 0..3 {
-            if p[i].is_finite() {
-                self.min[i] = self.min[i].min(p[i]);
-                self.max[i] = self.max[i].max(p[i]);
+        for ((lo, hi), v) in self.min.iter_mut().zip(&mut self.max).zip(p) {
+            if v.is_finite() {
+                *lo = lo.min(v);
+                *hi = hi.max(v);
             }
         }
     }
@@ -233,13 +233,13 @@ impl SimResult {
     pub fn compute_bbox(&mut self) {
         let mut b = BBox::EMPTY;
         for o in self.objects.iter().filter(|o| o.role != Role::Body) {
-            for p in o.positions.chunks_exact(3) {
+            for p in o.positions.as_chunks::<3>().0 {
                 b.add([p[0] as f64, p[1] as f64, p[2] as f64]);
             }
         }
         for s in &self.particles {
             for step in &s.positions {
-                for p in step.chunks_exact(3) {
+                for p in step.as_chunks::<3>().0 {
                     b.add([p[0] as f64, p[1] as f64, p[2] as f64]);
                 }
             }
@@ -257,13 +257,15 @@ impl SimResult {
                     .get(*object)
                     .map(|o| {
                         o.positions
-                            .chunks_exact(3)
+                            .as_chunks::<3>()
+                            .0
+                            .iter()
                             .map(|p| ((p[0] * p[0] + p[1] * p[1] + p[2] * p[2]) as f64).sqrt())
                             .fold(0.0, f64::max)
                     })
                     .unwrap_or(0.0),
             };
-            for p in body.poses.chunks_exact(7) {
+            for p in body.poses.as_chunks::<7>().0 {
                 for d in [-reach, reach] {
                     b.add([p[0] as f64 + d, p[1] as f64 + d, p[2] as f64 + d]);
                 }
