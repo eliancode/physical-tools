@@ -5,6 +5,7 @@
 
 use crate::config::Config;
 use crate::desktop::{BedPrompts, NotifySend};
+use crate::memory::PrintLogger;
 use crate::notify::{Notifier, T3Cli};
 use physical_api::state::AppState;
 use physical_device::{DeviceConfig, DeviceRegistry, PluginConfig};
@@ -12,7 +13,7 @@ use physical_device_cc2::Cc2Driver;
 use physical_printing::{PrintConfig, PrintManager, StockAnalyzer};
 use physical_store::Store;
 use physical_tools::{
-    ToolContext, ToolDeps, ViewerApp, card_router, mcp_router, standard_registry,
+    ToolContext, ToolDeps, ViewerApp, WorldLog, card_router, mcp_router, standard_registry,
 };
 use physical_types::StreamId;
 use physical_types::event::Event;
@@ -116,6 +117,10 @@ pub async fn build_app(config: &Config) -> anyhow::Result<App> {
     );
     notifier.spawn(store.events.clone());
 
+    // ---- the memory of the physical world: every print that ends ----
+    let world = Arc::new(WorldLog::new(data_dir.join("observations.jsonl")));
+    PrintLogger::new(world.clone(), printing.clone()).spawn(store.events.clone());
+
     // ---- asking the person for a clear bed (only where this server may start prints at all) ----
     if may_start && let Some(path) = config.notify_send() {
         BedPrompts::new(Arc::new(NotifySend { path }), printing.clone())
@@ -139,6 +144,7 @@ pub async fn build_app(config: &Config) -> anyhow::Result<App> {
         cad: config.cad_worker(),
         callbacks: Some(notifier.clone()),
         feedback_file: data_dir.join("feedback.jsonl"),
+        world,
     }));
     let card_token = if may_start {
         card_token(&data_dir)?

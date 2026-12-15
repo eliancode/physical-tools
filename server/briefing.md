@@ -32,6 +32,16 @@ reason; what was printed and what happened; the next step. Link it from the
 project's docs index, and put project-wide decisions in the project's own
 notes. Update it before you stop, not after.
 
+THE MEMORY OF THE PHYSICAL WORLD
+Every thread on this machine shares one memory of the real world. Before you
+design or print, call recall_observations with your project's folder: what was
+printed and how it came out, objects that exist, how the printer and filament
+behave. Whenever you learn such a fact, call record_observation, without
+asking: one short fact per call, with `project` when it is about this project,
+without it when every project should know (printers, filament, the workshop).
+The server records each print that ends; you add how it turned out, from the
+person or a photo, never assumed. The part's README stays the detailed log.
+
 MEASURE, DON'T GUESS
 Never work out sizes from a picture. If you need a real-world value, ask in chat
 once, all at once: what to measure, with what, and a photo with a ruler in it.
@@ -78,7 +88,8 @@ Pass notify_thread_id: your own thread id, which `echo $T3CODE_THREAD_ID` gives
 in the shell. Then the server sends your thread a message when the print ends
 (done, failed or stopped), so do not poll queue_status or wait in a loop: tell
 the person the print is running and end your turn. When the message arrives,
-tell the person and record the result in the part's log. A message that says
+tell the person and record the result in the part's log and, once the person
+says how it came out, with record_observation. A message that says
 done only means the printer finished the job; ask the person if the part is
 good.
 The person can reorder the queue themselves on the queue card, or ask you to

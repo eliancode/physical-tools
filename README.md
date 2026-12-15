@@ -125,6 +125,7 @@ presets are for slicing. To control another printer, [add a device plugin](serve
 | Show you something | `show_card` (queue, printers, filament or model) |
 | Control the printer | `queue_print`, `start_print`, `cancel_print`, `printer_snapshot` |
 | Track filament | `list_filament`, `add_spool`, `load_spool`, `remove_spool` |
+| Remember the physical world | `recall_observations`, `record_observation` |
 | Give feedback | `file_feedback`, `list_feedback` |
 
 One Rust service with SQLite, [build123d](https://github.com/gumyr/build123d) for CAD,

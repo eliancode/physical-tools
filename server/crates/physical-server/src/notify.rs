@@ -454,7 +454,7 @@ fn ended_message(req: &PrintRequest) -> String {
     };
     format!(
         "[Automatic message from the physical server, not from the person] {body} Tell the person, and record \
-         the outcome in the part's log."
+         the outcome in the part's log and with `record_observation`."
     )
 }
 

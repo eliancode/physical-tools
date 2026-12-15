@@ -599,6 +599,10 @@ impl Fixture {
         self.dir.path().join("feedback.jsonl")
     }
 
+    pub fn observations_file(&self) -> PathBuf {
+        self.dir.path().join("observations.jsonl")
+    }
+
     pub fn deps(&self) -> crate::ToolDeps {
         crate::ToolDeps {
             blobs: self.blobs.clone(),
@@ -608,6 +612,7 @@ impl Fixture {
             cad: self.cad.clone(),
             callbacks: None,
             feedback_file: self.feedback_file(),
+            world: std::sync::Arc::new(crate::WorldLog::new(self.observations_file())),
         }
     }
 
@@ -702,9 +707,12 @@ pub fn sample_input(f: &Fixture, tool: &str) -> serde_json::Value {
             .expect("call Fixture::seed first")
     };
     match tool {
-        "list_devices" | "queue_status" | "list_filament" | "list_presets" | "list_feedback" => {
-            json!({})
-        }
+        "list_devices"
+        | "queue_status"
+        | "list_filament"
+        | "list_presets"
+        | "list_feedback"
+        | "recall_observations" => json!({}),
         "printer_status" | "printer_snapshot" => json!({"device_id": "dev_one"}),
         "show_card" => json!({"view": "queue"}),
         "slice_model" => json!({
@@ -731,6 +739,7 @@ pub fn sample_input(f: &Fixture, tool: &str) -> serde_json::Value {
         "load_spool" | "remove_spool" => json!({"spool_id": first_spool()}),
         "physical_briefing" => json!({}),
         "file_feedback" => json!({"kind": "complaint", "title": "Slow", "details": "It was slow."}),
+        "record_observation" => json!({"kind": "printer", "text": "The bed runs 5 C cold."}),
         "preview_data" => {
             let sha = "ab".repeat(32);
             f.blobs.blobs.lock().unwrap().insert(

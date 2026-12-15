@@ -39,6 +39,10 @@ Agents report complaints and feature requests with `file_feedback` (and read the
 dir (default `~/.local/share/physical-tools/`), one JSON object per line. Why:
 [../docs/agents.md](../docs/agents.md#complaints-and-feature-requests).
 
+The memory of the physical world (`record_observation`, `recall_observations`, and the server's own line for every
+print that ends, `crates/physical-server/src/memory.rs`) is `observations.jsonl` in the same data dir. Why:
+[../docs/agents.md](../docs/agents.md#the-memory-of-the-physical-world).
+
 Other parts: `briefing.md` (what an agent reads before physical work, via the `physical_briefing` tool),
 `instructions.md` (the short MCP `instructions` every session with the server carries), `apps/viewer.html` (the
 workbench for models, layers, printer status, filament and the queue, an MCP App at `ui://physical/viewer`), `apps/card.html` (the shell a chat saves, which keeps the workbench current),

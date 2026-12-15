@@ -97,10 +97,10 @@ bed is clear, and the server owns the ways to say it, so none of them needs an a
 ## Permissions: capabilities, not roles
 
 An agent's reach is a set of capabilities (`read_workspace`, `write_workspace`, `run_cad`, `slice`, `simulate`,
-`read_devices`, `request_print`, `manage_filament`, `feedback`, and the gated `start_print` and `camera`), granted by a mode in
+`read_devices`, `request_print`, `manage_filament`, `feedback`, `memory`, and the gated `start_print` and `camera`), granted by a mode in
 `server.toml`:
 
-- `ask`: read only (workspace and devices) plus feedback; the default of the permission type
+- `ask`: read only (workspace and devices) plus feedback and the memory of the physical world; the default of the permission type
 - `design`: ask plus writing files, CAD, slicing and filament
 - `plan`: design plus filing and managing print requests. This is the config default.
 

@@ -118,7 +118,8 @@ Tools (registered in `crates/physical-tools/src/tools/mod.rs`): `physical_briefi
 `printer_snapshot`, `queue_status`, `show_card`, `list_filament`, `list_presets`, `cad_build`, `slice_model`, `file_print_request`,
 `preview_data` (app-only), the print-control and filament tools (`queue_print`, `start_print`, `unschedule_print`,
 `cancel_print`, `withdraw_print_request`, `decline_print_request`, `reorder_queue`, `remove_from_queue`, `add_spool`, `load_spool`,
-`remove_spool`), and feedback (`file_feedback`, `list_feedback`). Each call is checked against `[permissions]` before it
+`remove_spool`), feedback (`file_feedback`, `list_feedback`), and the memory of the physical world (`record_observation`,
+`recall_observations`). Each call is checked against `[permissions]` before it
 runs. Tools take absolute paths inside the `roots` folders only.
 
 Resources: `resources/list` and `resources/read` serve `ui://physical/viewer` (the 3D viewer and queue-card MCP App,
