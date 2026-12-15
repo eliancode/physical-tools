@@ -1,0 +1,31 @@
+id = "openfoam"
+name = "OpenFOAM"
+version = "2412"
+summary = "OpenFOAM v2412 CFD toolbox: run its meshing, solver and utility applications from the environment."
+domains = ["cfd"]
+homepage = "https://www.openfoam.com"
+license = "GPL-3.0-or-later"
+gpu = "none"
+approx_size_mb = 1000
+platforms = ["linux-64"]
+channels = ["conda-forge"]
+specs = ["openfoam ==2412"]
+programs = ["*"]
+system_programs = ["simpleFoam"]
+
+[check]
+program = "simpleFoam"
+args = ["-help"]
+expect = "Usage"
+
+[usage]
+notes = """
+Input: a case folder with 0/ (initial fields), constant/ (mesh and properties), system/ (controlDict,
+fvSchemes, fvSolution, and blockMeshDict for a block mesh).
+Each application is its own run with cwd = the case folder, for example:
+  1. run_simulation program "blockMesh" (no args) to build the mesh from system/blockMeshDict
+  2. run_simulation program "simpleFoam" (no args) to solve
+Writes: time directories (1000/, 2000/ ...) with the fields, plus logs if you redirect stdout.
+Pitfall: the cwd must be the case root. Otherwise "cannot find file system/controlDict".
+Pitfall: the exit code can be 0 after a FOAM FATAL ERROR. Search stdout for "FOAM FATAL".
+"""

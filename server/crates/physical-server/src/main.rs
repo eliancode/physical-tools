@@ -8,6 +8,7 @@ mod desktop;
 mod memory;
 mod notify;
 mod serve;
+mod sim;
 mod wiring;
 
 use clap::{Parser, Subcommand};
@@ -48,6 +49,9 @@ enum Command {
     },
     /// Print the JSON Schema of the client-facing API and event types.
     PrintSchema,
+    /// Simulation engines: list, install, uninstall, verify and clean the store.
+    #[command(subcommand)]
+    Sim(sim::SimCommand),
 }
 
 fn init_logging() {
@@ -74,6 +78,7 @@ async fn main() -> ExitCode {
         Command::Health { url, config } => commands::health(url, config.as_deref()).await,
         Command::Doctor { config } => commands::doctor(config.as_deref()),
         Command::PrintSchema => commands::print_schema().map(|()| true),
+        Command::Sim(command) => Ok(sim::run(command).await),
     };
     match outcome {
         Ok(true) => ExitCode::SUCCESS,

@@ -1,0 +1,30 @@
+id = "sfepy"
+name = "SfePy"
+version = "2026.3"
+summary = "Finite element analysis of PDEs in Python, with problem description files run by sfepy-run."
+domains = ["fea", "pde"]
+homepage = "https://sfepy.org"
+license = "BSD-3-Clause"
+gpu = "none"
+approx_size_mb = 3600
+platforms = ["linux-64"]
+channels = ["conda-forge"]
+specs = ["sfepy ==2026.3", "python 3.12.*", "numpy", "meshio", "python-gmsh"]
+programs = ["python", "sfepy-run"]
+
+[check]
+program = "python"
+args = ["-c", "import sfepy; print(sfepy.__version__)"]
+expect = "2026.3"
+
+[usage]
+notes = """
+Input: a problem description file (.py with the problem's regions, fields, variables, equations, solvers),
+or a Python script that builds the problem directly.
+Run: run_simulation with program "sfepy-run", args ["problem.py"], cwd = the folder with the file.
+For a script: program "python", args ["solve.py"].
+Meshes: .mesh or .vtk files, or gmsh .msh read through meshio.
+Writes: results as .vtk files next to the problem file (set output_dir in the options to move them).
+Pitfall: "python" is this environment's Python; the system python has no sfepy.
+Pitfall: region and field names are case sensitive; a typo fails at setup, not at solve time.
+"""

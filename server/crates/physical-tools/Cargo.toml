@@ -20,6 +20,7 @@ physical-device.workspace = true
 physical-printing.workspace = true
 physical-workers.workspace = true
 physical-gcode.workspace = true
+physical-sims.workspace = true
 axum.workspace = true
 base64.workspace = true
 bytes.workspace = true

@@ -1,0 +1,315 @@
+//! The catalog: one TOML file per simulator in `server/sims/`, compiled into the binary so the server and the CLI
+//! always agree on what can be installed. Each entry pins the engine version and the conda match specs, names the
+//! programs a run may execute, and carries a smoke check that decides whether an install counts.
+
+use crate::error::SimError;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// The catalog files, embedded at build time. A new simulator is a new file here and a line in this list.
+const BUILTIN: &[(&str, &str)] = &[
+    ("calculix.toml", include_str!("../../../sims/calculix.toml")),
+    ("fenicsx.toml", include_str!("../../../sims/fenicsx.toml")),
+    (
+        "code-aster.toml",
+        include_str!("../../../sims/code-aster.toml"),
+    ),
+    (
+        "scikit-fem.toml",
+        include_str!("../../../sims/scikit-fem.toml"),
+    ),
+    ("sfepy.toml", include_str!("../../../sims/sfepy.toml")),
+    ("gmsh.toml", include_str!("../../../sims/gmsh.toml")),
+    ("openfoam.toml", include_str!("../../../sims/openfoam.toml")),
+    ("su2.toml", include_str!("../../../sims/su2.toml")),
+];
+
+/// Longest usage note an agent gets. Longer notes waste the agent's context; the catalog test enforces this.
+pub const MAX_NOTES_CHARS: usize = 1500;
+
+/// Whether a simulator can use a GPU. Shown to agents so they pick a machine-appropriate engine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Gpu {
+    None,
+    Optional,
+    Required,
+}
+
+/// One simulation engine, as written in its catalog file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Simulator {
+    pub id: String,
+    pub name: String,
+    /// The engine version this entry pins. The first spec must pin exactly this version.
+    pub version: String,
+    /// One line, shown in listings.
+    pub summary: String,
+    pub domains: Vec<String>,
+    pub homepage: String,
+    pub license: String,
+    pub gpu: Gpu,
+    /// Rough installed size, shown before an install and used by the disk check (twice this must be free).
+    pub approx_size_mb: u64,
+    pub platforms: Vec<String>,
+    pub channels: Vec<String>,
+    /// Conda match specs. The main package comes first and is pinned with `==`.
+    pub specs: Vec<String>,
+    /// Programs a run may execute. A single `"*"` means any executable in the environment's `bin/`.
+    pub programs: Vec<String>,
+    /// Names looked up on PATH only to report a copy that is not ours. Never used or changed by the manager.
+    #[serde(default)]
+    pub system_programs: Vec<String>,
+    pub check: Check,
+    pub usage: Usage,
+}
+
+/// The smoke check. An install counts only once it passes: the program runs in the activated environment and
+/// `expect` must appear in its stdout or stderr.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Check {
+    pub program: String,
+    pub args: Vec<String>,
+    pub expect: String,
+}
+
+/// Notes for agents, shown by `simulator_info`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Usage {
+    pub notes: String,
+}
+
+impl Simulator {
+    /// Whether this entry can be installed on `platform`, such as `linux-64`.
+    pub fn supports_platform(&self, platform: &str) -> bool {
+        self.platforms.iter().any(|p| p == platform)
+    }
+
+    /// Whether `program` may be run from this simulator's environment.
+    pub fn allows_program(&self, program: &str) -> bool {
+        self.programs.iter().any(|p| p == "*" || p == program)
+    }
+}
+
+/// All simulators in the catalog, by id.
+#[derive(Debug, Clone)]
+pub struct Catalog {
+    entries: BTreeMap<String, Simulator>,
+}
+
+impl Catalog {
+    /// Parses and checks the catalog compiled into this binary. Fails if any file is invalid, which the test suite
+    /// also catches, so a release never ships a broken catalog.
+    pub fn builtin() -> Result<Self, SimError> {
+        Self::from_sources(BUILTIN)
+    }
+
+    /// Builds a catalog from `(file name, contents)` pairs. Each file is parsed and validated; ids must be unique.
+    pub fn from_sources(sources: &[(&str, &str)]) -> Result<Self, SimError> {
+        let mut entries = BTreeMap::new();
+        for (file, text) in sources {
+            let sim: Simulator = toml::from_str(text)
+                .map_err(|e| SimError::Catalog(format!("`{file}` does not parse: {e}")))?;
+            if let Err(problems) = validate(file, &sim) {
+                return Err(SimError::Catalog(format!(
+                    "`{file}` is not valid: {}",
+                    problems.join("; ")
+                )));
+            }
+            if entries.insert(sim.id.clone(), sim).is_some() {
+                return Err(SimError::Catalog(format!(
+                    "the id in `{file}` is used twice"
+                )));
+            }
+        }
+        Ok(Catalog { entries })
+    }
+
+    /// The entry with this id, if any.
+    pub fn get(&self, id: &str) -> Option<&Simulator> {
+        self.entries.get(id)
+    }
+
+    /// The entry with this id, or the `UnknownSimulator` error that lists the known ids for the agent.
+    pub fn require(&self, id: &str) -> Result<&Simulator, SimError> {
+        self.get(id).ok_or_else(|| SimError::UnknownSimulator {
+            id: id.to_string(),
+            known: self.ids().iter().map(|s| s.to_string()).collect(),
+        })
+    }
+
+    /// Every entry, sorted by id.
+    pub fn all(&self) -> Vec<&Simulator> {
+        self.entries.values().collect()
+    }
+
+    /// Every id, sorted.
+    pub fn ids(&self) -> Vec<&str> {
+        self.entries.keys().map(String::as_str).collect()
+    }
+}
+
+/// The platform string the catalog uses for this machine, or `None` when the simulator manager does not run here.
+pub fn host_platform() -> Option<&'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("linux", "x86_64") => Some("linux-64"),
+        _ => None,
+    }
+}
+
+/// Checks one catalog entry against the rules in docs/simulation.md. Returns every problem found, not just the
+/// first, so one edit fixes them all. `file` is the catalog file name, which must match the id.
+pub fn validate(file: &str, sim: &Simulator) -> Result<(), Vec<String>> {
+    let mut problems = Vec::new();
+    if file != format!("{}.toml", sim.id) {
+        problems.push(format!(
+            "the id `{}` must match the file name `{file}`",
+            sim.id
+        ));
+    }
+    if !valid_id(&sim.id) {
+        problems.push(format!("the id `{}` must match ^[a-z0-9-]+$", sim.id));
+    }
+    match sim.specs.first() {
+        None => problems.push("`specs` must not be empty".to_string()),
+        Some(first) => {
+            let pinned = first.split_once("==").map(|(_, v)| v.trim());
+            if pinned != Some(sim.version.as_str()) {
+                problems.push(format!(
+                    "the first spec `{first}` must pin the version with `== {}`",
+                    sim.version
+                ));
+            }
+        }
+    }
+    if !(sim.programs.len() == 1 && sim.programs[0] == "*") {
+        if sim.programs.is_empty() {
+            problems.push("`programs` must not be empty".to_string());
+        }
+        if !sim.programs.contains(&sim.check.program) {
+            problems.push(format!(
+                "the check program `{}` must be one of `programs`",
+                sim.check.program
+            ));
+        }
+    }
+    if !sim.platforms.iter().any(|p| p == "linux-64") {
+        problems.push("`platforms` must contain \"linux-64\"".to_string());
+    }
+    if sim.channels.is_empty() {
+        problems.push("`channels` must not be empty".to_string());
+    }
+    let notes = sim.usage.notes.trim();
+    if notes.is_empty() {
+        problems.push("`usage.notes` must not be empty".to_string());
+    } else if notes.chars().count() >= MAX_NOTES_CHARS {
+        problems.push(format!(
+            "`usage.notes` must be under {MAX_NOTES_CHARS} characters"
+        ));
+    }
+    if sim.summary.contains('\n') || sim.summary.chars().count() >= 120 {
+        problems.push("`summary` must be one line under 120 characters".to_string());
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems)
+    }
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_builtin_file_parses_and_validates() {
+        let catalog = Catalog::builtin().expect("builtin catalog must be valid");
+        assert_eq!(catalog.all().len(), BUILTIN.len());
+    }
+
+    #[test]
+    fn the_first_catalog_has_the_eight_decided_simulators() {
+        let catalog = Catalog::builtin().unwrap();
+        assert_eq!(
+            catalog.ids(),
+            vec![
+                "calculix",
+                "code-aster",
+                "fenicsx",
+                "gmsh",
+                "openfoam",
+                "scikit-fem",
+                "sfepy",
+                "su2"
+            ]
+        );
+    }
+
+    #[test]
+    fn ids_are_unique_and_match_their_file_names() {
+        let mut seen = std::collections::HashSet::new();
+        for (file, text) in BUILTIN {
+            let sim: Simulator = toml::from_str(text).unwrap();
+            assert!(seen.insert(sim.id.clone()), "duplicate id {}", sim.id);
+            assert_eq!(*file, format!("{}.toml", sim.id));
+        }
+    }
+
+    #[test]
+    fn unknown_fields_are_refused() {
+        let text = BUILTIN[0]
+            .1
+            .replace("gpu = \"none\"", "gpu = \"none\"\nsurprise = 1");
+        assert!(toml::from_str::<Simulator>(&text).is_err());
+    }
+
+    #[test]
+    fn validation_reports_every_problem_at_once() {
+        let mut sim: Simulator = toml::from_str(BUILTIN[0].1).unwrap();
+        sim.specs = vec!["calculix >=2.24".into()];
+        sim.platforms = vec!["osx-arm64".into()];
+        sim.summary = "two\nlines".into();
+        let problems = validate("wrong.toml", &sim).unwrap_err();
+        assert!(problems.len() >= 4, "{problems:?}");
+    }
+
+    #[test]
+    fn wildcard_programs_skip_the_check_program_rule() {
+        let mut sim: Simulator = toml::from_str(BUILTIN[0].1).unwrap();
+        sim.programs = vec!["*".into()];
+        sim.check.program = "anything".into();
+        assert!(validate("calculix.toml", &sim).is_ok());
+    }
+
+    #[test]
+    fn unknown_ids_are_refused_with_the_known_list() {
+        let catalog = Catalog::builtin().unwrap();
+        assert!(catalog.require("calculix").is_ok());
+        match catalog.require("nastran") {
+            Err(SimError::UnknownSimulator { id, known }) => {
+                assert_eq!(id, "nastran");
+                assert!(known.contains(&"calculix".to_string()));
+            }
+            other => panic!("expected UnknownSimulator, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn allows_program_respects_the_wildcard() {
+        let mut sim: Simulator = toml::from_str(BUILTIN[0].1).unwrap();
+        assert!(sim.allows_program("ccx"));
+        assert!(!sim.allows_program("rm"));
+        sim.programs = vec!["*".into()];
+        assert!(sim.allows_program("rm"));
+    }
+}

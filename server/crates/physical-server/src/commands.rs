@@ -182,6 +182,15 @@ pub fn doctor(config_path: Option<&Path>) -> anyhow::Result<bool> {
         }
         line(c.level, c.name, &c.detail);
     }
+    println!("\n{}", styled("Simulation", "1"));
+    for c in checks::sims(cfg) {
+        match c.level {
+            Level::Ok => {}
+            Level::Warn => warnings += 1,
+            Level::Fail => failures += 1,
+        }
+        line(c.level, c.name, &c.detail);
+    }
     let summary = if failures > 0 {
         styled("Setup needs attention", "1;31")
     } else if warnings > 0 {

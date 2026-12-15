@@ -14,6 +14,32 @@ pub const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
 /// absolute path of a file in its project. Fails too when the path is empty, does not exist, or resolves outside
 /// every root once `..` and symlinks are followed.
 pub async fn resolve_existing(roots: &[PathBuf], requested: &str) -> Result<PathBuf, ToolError> {
+    resolve_inside(roots, requested, "file").await
+}
+
+/// Like [`resolve_existing`], for a folder: the path must also be a directory. Simulation runs use it for their
+/// working folder.
+pub async fn resolve_folder(roots: &[PathBuf], requested: &str) -> Result<PathBuf, ToolError> {
+    let resolved = resolve_inside(roots, requested, "folder").await?;
+    if !tokio::fs::metadata(&resolved)
+        .await
+        .is_ok_and(|m| m.is_dir())
+    {
+        return Err(ToolError::InvalidInput(format!(
+            "`{requested}` is not a folder. Pass the absolute path of the folder in your project that the \
+             simulation works in (its input files live there), not a file inside it."
+        )));
+    }
+    Ok(resolved)
+}
+
+/// The shared check behind both: an absolute path that exists and resolves inside a root. `kind` ("file" or
+/// "folder") only words the messages.
+async fn resolve_inside(
+    roots: &[PathBuf],
+    requested: &str,
+    kind: &str,
+) -> Result<PathBuf, ToolError> {
     if requested.trim().is_empty() || requested.contains('\0') {
         return Err(ToolError::InvalidInput(
             "The path is empty or contains invalid characters. Give the absolute path of a file in your \
@@ -30,8 +56,8 @@ pub async fn resolve_existing(roots: &[PathBuf], requested: &str) -> Result<Path
     let resolved = tokio::fs::canonicalize(requested).await.map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             ToolError::InvalidInput(format!(
-                "There is no file at `{requested}`. Check the spelling; the path must be an absolute path to \
-                 an existing file."
+                "There is no {kind} at `{requested}`. Check the spelling; the path must be an absolute path to \
+                 an existing {kind}."
             ))
         } else {
             ToolError::Failed(format!("Cannot open `{requested}`: {e}"))

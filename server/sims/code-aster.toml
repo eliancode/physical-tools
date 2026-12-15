@@ -1,0 +1,31 @@
+id = "code-aster"
+name = "Code_Aster"
+version = "18.1.17"
+summary = "Code_Aster structural finite element solver (EDF), driven by a Python-like command file."
+domains = ["fea"]
+homepage = "https://www.code-aster.org"
+license = "GPL-3.0-or-later"
+gpu = "none"
+approx_size_mb = 850
+platforms = ["linux-64"]
+channels = ["conda-forge"]
+specs = ["code-aster ==18.1.17"]
+programs = ["run_aster"]
+system_programs = ["run_aster"]
+
+[check]
+program = "run_aster"
+args = ["--version"]
+expect = "18"
+
+[usage]
+notes = """
+Input: a command file case.comm (DEFI_GEOM, AFFE_MODELE, AFFE_MATERIAL, CALC_MECA_NON_LINE ...) and a
+mesh (.med, or convert one from gmsh with meshio), tied together by a case.export file that lists them.
+Run: run_simulation with program "run_aster", args ["case.export"], cwd = the folder with case.export.
+Paths inside case.export are relative to that folder.
+The export file must declare the outputs, or none are written: "F mess case.mess R 6" and "F resu case.resu.med R 80".
+Writes: case.mess (the message log), case.resu.med (results, read with meshio or SALOME).
+Pitfall: the exit code is not enough. Search case.mess for "<F>" lines; those are fatal errors.
+Pitfall: a run of a command file without a .export file has no mesh and fails at the first command.
+"""

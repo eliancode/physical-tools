@@ -11,9 +11,11 @@ use physical_api::state::AppState;
 use physical_device::{DeviceConfig, DeviceRegistry, PluginConfig};
 use physical_device_cc2::Cc2Driver;
 use physical_printing::{PrintConfig, PrintManager, StockAnalyzer};
+use physical_sims::{Catalog, RunManager, Store as SimStore};
 use physical_store::Store;
 use physical_tools::{
-    ToolContext, ToolDeps, ViewerApp, WorldLog, card_router, mcp_router, standard_registry,
+    InstallJobs, SimsDeps, ToolContext, ToolDeps, ViewerApp, WorldLog, card_router, mcp_router,
+    standard_registry,
 };
 use physical_types::StreamId;
 use physical_types::event::Event;
@@ -127,6 +129,16 @@ pub async fn build_app(config: &Config) -> anyhow::Result<App> {
             .spawn(store.events.clone());
     }
 
+    // ---- simulation: installed engines and their runs ----
+    let sims_store = SimStore::new(config.sims_dir());
+    sims_store.ensure_dirs()?;
+    let catalog = Catalog::builtin()?;
+    let runs = RunManager::new(
+        sims_store.clone(),
+        catalog.clone(),
+        config.sims.max_parallel_runs,
+    );
+
     // ---- tools and slicer ----
     let slicer = Arc::new(OrcaSlicer::new(
         store.blobs.clone(),
@@ -145,6 +157,12 @@ pub async fn build_app(config: &Config) -> anyhow::Result<App> {
         callbacks: Some(notifier.clone()),
         feedback_file: data_dir.join("feedback.jsonl"),
         world,
+        sims: SimsDeps {
+            store: sims_store,
+            catalog,
+            runs,
+            installs: InstallJobs::default(),
+        },
     }));
     let card_token = if may_start {
         card_token(&data_dir)?

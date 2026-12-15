@@ -1,0 +1,32 @@
+id = "su2"
+name = "SU2"
+version = "8.5.0"
+summary = "SU2 multiphysics suite for CFD and adjoint design, driven by a configuration file."
+domains = ["cfd"]
+homepage = "https://su2code.github.io"
+license = "LGPL-2.1-or-later"
+gpu = "none"
+approx_size_mb = 550
+platforms = ["linux-64"]
+channels = ["conda-forge"]
+specs = ["su2 ==8.5.0"]
+programs = ["SU2_CFD", "SU2_DEF", "SU2_SOL"]
+system_programs = ["SU2_CFD"]
+
+[check]
+program = "SU2_CFD"
+args = ["--help"]
+expect = "SU2"
+
+[usage]
+notes = """
+Input: a configuration file (.cfg) with SOLVER, MESH_FILENAME, MARKER_* boundaries and the flow settings.
+The mesh must be in SU2 format (.su2), 2D meshes with NDIME= 2. Gmsh writes .msh; meshio (in the scikit-fem,
+sfepy and fenicsx environments, not this one) writes .su2 from 2D cells.
+Run: run_simulation with program "SU2_CFD", args ["config.cfg"], cwd = the folder with the file.
+SU2_DEF deforms meshes and SU2_SOL writes solution files; they take the same config.
+Writes: history.csv (convergence per iteration), restart.dat (restart), and the surface and volume
+output files named in the config (.vtu or .csv for ParaView).
+Pitfall: the exit code is 0 even when the residuals did not converge. Check history.csv.
+Pitfall: MARKER_* names must match the boundary names in the mesh file exactly.
+"""
