@@ -620,6 +620,10 @@ impl Fixture {
         self.dir.path().join("observations.jsonl")
     }
 
+    pub fn print_log_file(&self) -> PathBuf {
+        self.dir.path().join("print-log.jsonl")
+    }
+
     pub fn deps(&self) -> crate::ToolDeps {
         crate::ToolDeps {
             blobs: self.blobs.clone(),
@@ -631,6 +635,9 @@ impl Fixture {
             feedback_file: self.feedback_file(),
             world: std::sync::Arc::new(crate::WorldLog::new(self.observations_file())),
             sims: self.sims.clone(),
+            print_log: Some(std::sync::Arc::new(crate::PrintLog::new(
+                self.print_log_file(),
+            ))),
         }
     }
 

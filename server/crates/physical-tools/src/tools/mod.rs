@@ -51,6 +51,8 @@ pub struct ToolDeps {
     pub world: Arc<crate::WorldLog>,
     /// Simulation: the engine store, the catalog, the runs and the installs this server started.
     pub sims: SimsDeps,
+    /// The opt-in print log. `None` when it is off: nothing is written.
+    pub print_log: Option<Arc<crate::PrintLog>>,
 }
 
 /// The MCP App for previews, the queue, printers and filament (`apps/viewer.html`).
