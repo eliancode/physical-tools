@@ -17,8 +17,11 @@ pub struct Section {
     /// `(a, b, t)` per vertex.
     pub interp: Vec<(u32, u32, f64)>,
     pub triangles: Vec<[u32; 3]>,
+    /// 3D cells the cut could not use (polyhedra), so a section with holes can say why.
+    pub skipped_cells: usize,
 }
 
+/// Cuts the 3D cells of `ds` with `plane`. 2D and 1D cells are ignored.
 pub fn plane_section(_ds: &Dataset, _plane: Plane) -> Section {
     Section::default()
 }

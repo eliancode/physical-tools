@@ -30,6 +30,9 @@ pub mod cell {
     pub const QUADRATIC_PYRAMID: u8 = 27;
     pub const BIQUADRATIC_QUAD: u8 = 28;
     pub const TRIQUADRATIC_HEXAHEDRON: u8 = 29;
+    /// A cell bounded by arbitrary polygons. Its connectivity lists its unique points; its faces are in
+    /// [`super::Dataset::polyhedra`].
+    pub const POLYHEDRON: u8 = 42;
 
     /// How many of a cell's first nodes are its corners, which is all the drawing needs: the corner nodes of the
     /// quadratic cells come first in VTK's order. `None` for types whose size varies (poly line, polygon, strip) or
@@ -64,7 +67,8 @@ pub mod cell {
             | QUADRATIC_HEXAHEDRON
             | QUADRATIC_WEDGE
             | QUADRATIC_PYRAMID
-            | TRIQUADRATIC_HEXAHEDRON => 3,
+            | TRIQUADRATIC_HEXAHEDRON
+            | POLYHEDRON => 3,
             _ => return None,
         })
     }
@@ -80,6 +84,9 @@ pub struct Dataset {
     pub cell_offsets: Vec<usize>,
     /// Point ids of every cell, one after the other.
     pub connectivity: Vec<u32>,
+    /// The faces of each [`cell::POLYHEDRON`] cell, by cell index: one list of point ids per face, in order
+    /// around the face. Empty when the mesh has no polyhedra.
+    pub polyhedra: std::collections::BTreeMap<u32, Vec<Vec<u32>>>,
     /// At least one. A file without time information is one step at time 0.
     pub steps: Vec<Step>,
 }
@@ -163,6 +170,18 @@ impl Dataset {
             return bad(format!(
                 "a cell uses point {id}, but there are only {n} points"
             ));
+        }
+        for (&c, faces) in &self.polyhedra {
+            if self.cell_types.get(c as usize) != Some(&cell::POLYHEDRON) {
+                return bad(format!(
+                    "faces are given for cell {c}, which is not a polyhedron"
+                ));
+            }
+            if let Some(id) = faces.iter().flatten().find(|&&id| id as usize >= n) {
+                return bad(format!(
+                    "a face of cell {c} uses point {id}, but there are only {n} points"
+                ));
+            }
         }
         if self.steps.is_empty() {
             return bad("no time step".into());
@@ -255,6 +274,7 @@ mod tests {
             cell_types: vec![cell::TETRA],
             cell_offsets: vec![0, 4],
             connectivity: vec![0, 1, 2, 3],
+            polyhedra: Default::default(),
             steps: vec![Step {
                 time: 0.0,
                 point_data: vec![Array::new("T", 1, vec![1., 2., 3., 4.])],
