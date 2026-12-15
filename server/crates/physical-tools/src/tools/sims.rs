@@ -117,6 +117,8 @@ pub(crate) fn sim_error(e: &SimError) -> ToolError {
     match e {
         SimError::CheckFailed { .. }
         | SimError::Solve(_)
+        | SimError::Pypi(_)
+        | SimError::Build { .. }
         | SimError::Download(_)
         | SimError::Catalog(_)
         | SimError::Data { .. }

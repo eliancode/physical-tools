@@ -996,6 +996,8 @@ fn phase_name(phase: Phase) -> &'static str {
         Phase::Resolving => "resolving",
         Phase::Downloading => "downloading",
         Phase::Linking => "linking",
+        Phase::Pypi => "installing PyPI packages",
+        Phase::Building => "building from source",
         Phase::Checking => "checking",
     }
 }

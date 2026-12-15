@@ -80,7 +80,7 @@ pub struct Simulator {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Source {
-    /// A `.tar.gz`, `.tar.xz`, `.tar.bz2` or `.zip` over https. Its name must contain the entry's version.
+    /// A `.tar.gz`, `.tgz` or `.zip` over https. Its name must contain the entry's version.
     pub url: String,
     /// The archive's SHA-256, lowercase hex. A download with another hash is refused.
     pub sha256: String,
@@ -230,9 +230,12 @@ pub fn validate(file: &str, sim: &Simulator) -> Result<(), Vec<String>> {
                 "an entry builds from `source` or installs from `pypi`, not both".to_string(),
             );
         }
-        if !source.url.starts_with("https://") || !source.url.contains(&sim.version) {
+        let kind_ok = [".tar.gz", ".tgz", ".zip"]
+            .iter()
+            .any(|k| source.url.ends_with(k));
+        if !source.url.starts_with("https://") || !source.url.contains(&sim.version) || !kind_ok {
             problems.push(format!(
-                "the source url must be https and contain the version `{}`",
+                "the source url must be https, end in .tar.gz, .tgz or .zip, and contain the version `{}`",
                 sim.version
             ));
         }

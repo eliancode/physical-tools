@@ -67,6 +67,10 @@ rattler_repodata_gateway = { version = "0.38.7", features = ["gateway"] }
 rattler_shell = "0.29.13"
 rattler_solve = { version = "14.0.0", default-features = false, features = ["resolvo"] }
 rattler_virtual_packages = "8.1.10"
+# PyPI packages for PyPI-only engines (physical-sims): version specifiers and requirement markers
+pep440_rs = "0.7"
+pep508_rs = "0.9"
+tar = "0.4"
 # simulation results (physical-sim-results): VTK XML is zlib-compressed, base64-encoded XML
 flate2 = "1"
 quick-xml = "0.38"

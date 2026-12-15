@@ -189,6 +189,42 @@ async fn install_locked(
         .await
         .map_err(|e| SimError::Download(e.to_string()))?;
 
+    let mut packages: Vec<InstalledPackage> = records.iter().map(installed_package).collect();
+    if !entry.pypi.is_empty() || entry.source.is_some() {
+        let env = {
+            let prefix = env_dir.clone();
+            tokio::task::spawn_blocking(move || activated_env(&prefix))
+                .await
+                .map_err(|e| {
+                    SimError::io(
+                        "activating the environment stopped",
+                        std::io::Error::other(e),
+                    )
+                })??
+        };
+        if !entry.pypi.is_empty() {
+            tracker.update(true, |st| {
+                st.progress.phase = Phase::Pypi;
+                st.progress.packages_done = 0;
+                st.progress.packages_total = 0;
+            });
+            let t = tracker.clone();
+            let installed =
+                crate::pypi::install(store, &env_dir, &env, &entry.pypi, move |done, total| {
+                    t.update(true, |st| {
+                        st.progress.packages_done = done as u64;
+                        st.progress.packages_total = total as u64;
+                    })
+                })
+                .await?;
+            packages.extend(installed);
+        }
+        if let Some(source) = &entry.source {
+            tracker.update(true, |st| st.progress.phase = Phase::Building);
+            packages.push(crate::source::build(store, entry, source, &env_dir, &env).await?);
+        }
+    }
+
     tracker.update(true, |st| st.progress.phase = Phase::Checking);
     let output = run_check(&env_dir, entry).await?;
 
@@ -197,7 +233,7 @@ async fn install_locked(
         id: entry.id.clone(),
         catalog_version: entry.version.clone(),
         specs: entry.specs.clone(),
-        packages: records.iter().map(installed_package).collect(),
+        packages,
         installed_at: now(),
         check_output: truncate_output(&output),
         size_bytes,

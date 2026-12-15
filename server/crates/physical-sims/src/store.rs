@@ -100,6 +100,10 @@ pub enum Phase {
     Resolving,
     Downloading,
     Linking,
+    /// Installing the entry's PyPI packages.
+    Pypi,
+    /// Building the entry from source.
+    Building,
     Checking,
 }
 

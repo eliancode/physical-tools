@@ -64,6 +64,25 @@ pub enum SimError {
     )]
     Download(String),
 
+    /// The PyPI part of an install failed: resolving, a wheel that does not fit, or unpacking.
+    #[error(
+        "Installing the PyPI packages failed: {0}. Fix the entry's `pypi` or `specs` and install again."
+    )]
+    Pypi(String),
+
+    /// A source build failed. `log` is the full build log.
+    #[error(
+        "Building `{id}` from source failed at step {step} (`{command}`). Last lines of the build log:\n{tail}\n\
+         The whole log is in {log}."
+    )]
+    Build {
+        id: String,
+        step: usize,
+        command: String,
+        tail: String,
+        log: String,
+    },
+
     /// A `run` request that cannot be started as written: a bad program name, a relative or missing folder, a timeout
     /// out of range, or a malformed run id.
     #[error("The run request is not valid: {0}")]

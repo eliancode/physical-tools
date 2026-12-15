@@ -5,7 +5,9 @@
 pub mod catalog;
 pub mod error;
 pub mod install;
+pub mod pypi;
 pub mod runs;
+pub mod source;
 pub mod status;
 pub mod store;
 
