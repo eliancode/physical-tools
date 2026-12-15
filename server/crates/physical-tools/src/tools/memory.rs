@@ -144,17 +144,28 @@ impl Tool for RecordObservation {
             .append(&obs)
             .await
             .map_err(|e| failed("Saving the observation", e))?;
+        // The observation is saved; a print log that cannot be written must not make the call look failed, or the
+        // agent records the same fact again.
+        let mut warning = None;
         if let (Some(log), Some(request_id)) = (&self.print_log, &obs.print_request_id) {
             let line = OutcomeRecord::new(request_id.to_string(), obs.text.clone(), obs.at);
-            log.append(&PrintLogEntry::Outcome(line))
-                .await
-                .map_err(|e| failed("Saving the outcome to the print log", e))?;
+            if let Err(e) = log.append(&PrintLogEntry::Outcome(line)).await {
+                tracing::warn!("print log: {e}");
+                warning = Some(format!(
+                    "The observation is saved, but the print log could not be written: {e}. Do not record it \
+                     again; tell the person, who can check the server's data folder."
+                ));
+            }
         }
         let scope = match &obs.project {
             Some(p) => format!("the project at {p}"),
             None => "the whole machine".into(),
         };
-        Ok(json!({"ok": true, "observation_id": obs.id, "scope": scope}))
+        let mut out = json!({"ok": true, "observation_id": obs.id, "scope": scope});
+        if let Some(w) = warning {
+            out["warning"] = json!(w);
+        }
+        Ok(out)
     }
 }
 
@@ -419,6 +430,33 @@ mod tests {
         .await
         .unwrap();
         assert!(!f.print_log_file().exists());
+        assert!(f.observations_file().exists());
+    }
+
+    #[tokio::test]
+    async fn a_print_log_that_cannot_be_written_is_a_warning_after_the_observation_is_saved() {
+        let f = Fixture::new();
+        let mut deps = f.deps();
+        // A folder where the file should be: appending fails.
+        let blocked = f.workspace.join("blocked-log");
+        std::fs::create_dir_all(&blocked).unwrap();
+        deps.print_log = Some(std::sync::Arc::new(crate::PrintLog::new(blocked)));
+        let tool = RecordObservation::new(&deps);
+        let id = physical_types::PrintRequestId::new().to_string();
+        let out = tool
+            .call(
+                &f.ctx(PermissionMode::Ask),
+                json!({"kind": "print", "text": "Hook fits.", "print_request_id": id}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(out["ok"], true);
+        assert!(
+            out["warning"]
+                .as_str()
+                .unwrap()
+                .contains("Do not record it again")
+        );
         assert!(f.observations_file().exists());
     }
 

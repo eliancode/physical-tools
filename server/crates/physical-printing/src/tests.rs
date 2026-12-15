@@ -50,6 +50,8 @@ async fn happy_path_files_approves_starts_and_finishes() {
 
     let r = rig.file().await;
     assert_eq!(r.state, AwaitingReview);
+    // The size comes from the G-code's extruding moves.
+    assert_eq!(r.summary.size_mm, Some([80.0, 80.0, 23.8]));
     let q = rig.mgr.queue().await.unwrap();
     assert!(q.queue.is_empty());
     assert_eq!(q.awaiting_review.len(), 1);

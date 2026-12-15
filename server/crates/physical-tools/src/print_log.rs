@@ -157,7 +157,7 @@ impl PrintRecord {
                 estimated: req.summary.time_s,
                 actual: None,
             },
-            size_mm: None,
+            size_mm: req.summary.size_mm,
         }
     }
 }
@@ -293,6 +293,7 @@ mod tests {
                 bed_c: 80.0,
                 preset_family: "elegoo-cc2".into(),
                 settings: [("infill".to_string(), "20".to_string())].into(),
+                size_mm: Some([40.0, 20.0, 12.5]),
             },
             spool_id: None,
             state: PrintRequestState::Done,
@@ -345,13 +346,13 @@ mod tests {
         assert!(rec.preset.printer.is_none() && rec.preset.family == "elegoo-cc2");
         assert_eq!(rec.print_time_s.estimated, 1800);
         assert!(rec.print_time_s.actual.is_none());
-        assert!(rec.size_mm.is_none());
+        assert_eq!(rec.size_mm, Some([40.0, 20.0, 12.5]));
         assert_eq!(rec.reason.as_deref(), Some("nozzle clog"));
         let json: serde_json::Value =
             serde_json::to_value(PrintLogEntry::Print(Box::new(rec))).unwrap();
         assert_eq!(json["kind"], "print");
         assert_eq!(json["outcome"], "failed");
-        assert!(json["size_mm"].is_null());
+        assert_eq!(json["size_mm"], serde_json::json!([40.0, 20.0, 12.5]));
         assert_eq!(json["settings_changed"]["infill"], "20");
     }
 
