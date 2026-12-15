@@ -30,7 +30,7 @@ pub enum ResultError {
     #[error("cannot read `{path}`: {source}")]
     Io {
         path: String,
-        #[source]
+        // Not `#[source]`: the message already includes it, and a chain would print it twice.
         source: std::io::Error,
     },
     /// The file is not what its extension says, or uses a part of the format this crate does not read.
