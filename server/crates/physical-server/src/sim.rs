@@ -1111,31 +1111,6 @@ fn print_table(headers: &[&str], rows: &[Vec<String>]) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sizes_read_as_people_expect() {
-        assert_eq!(format_size(3 * 1024 * 1024 * 1024), "3.0 GB");
-        assert_eq!(format_size(86 * 1024 * 1024), "86 MB");
-        assert_eq!(format_bytes(512), "512 B");
-        assert_eq!(format_bytes(2048), "2.0 KB");
-    }
-
-    #[test]
-    fn a_failed_install_line_carries_the_error() {
-        let line = last_install_line(&LastInstall {
-            started_at: "2026-12-08T10:00:00Z".into(),
-            ended_at: "2026-12-08T10:02:30Z".into(),
-            outcome: InstallOutcome::Failed,
-            error: Some("the smoke check failed".into()),
-            pid: 1,
-        });
-        assert_eq!(line, "failed 2026-12-08 10:02: the smoke check failed");
-    }
-}
-
 /// `sim result`: converts the file like `show_simulation` and prints a summary of what the card would draw.
 fn show_result(path: PathBuf, fields: &[String], json: bool) -> anyhow::Result<bool> {
     use physical_sim_results::{Component, FieldRequest, Request};
@@ -1238,5 +1213,30 @@ fn significant(x: f64) -> String {
         format!("{x:.0}")
     } else {
         format!("{x:.3e}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_read_as_people_expect() {
+        assert_eq!(format_size(3 * 1024 * 1024 * 1024), "3.0 GB");
+        assert_eq!(format_size(86 * 1024 * 1024), "86 MB");
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(2048), "2.0 KB");
+    }
+
+    #[test]
+    fn a_failed_install_line_carries_the_error() {
+        let line = last_install_line(&LastInstall {
+            started_at: "2026-12-08T10:00:00Z".into(),
+            ended_at: "2026-12-08T10:02:30Z".into(),
+            outcome: InstallOutcome::Failed,
+            error: Some("the smoke check failed".into()),
+            pid: 1,
+        });
+        assert_eq!(line, "failed 2026-12-08 10:02: the smoke check failed");
     }
 }
