@@ -9,7 +9,10 @@ pub mod runs;
 pub mod status;
 pub mod store;
 
-pub use catalog::{Catalog, Check, Gpu, Simulator, Usage, host_platform, validate};
+pub use catalog::{
+    Catalog, Check, DOMAINS, Gpu, RESULT_FORMATS, Results, Simulator, Source, Usage, host_platform,
+    validate,
+};
 pub use error::SimError;
 pub use install::{
     InstallOpts, activated_env, base_env, gc, install, last_install, status, uninstall,

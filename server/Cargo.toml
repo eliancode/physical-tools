@@ -20,6 +20,7 @@ physical-tools = { path = "crates/physical-tools" }
 physical-workers = { path = "crates/physical-workers" }
 physical-api = { path = "crates/physical-api" }
 physical-sims = { path = "crates/physical-sims" }
+physical-sim-results = { path = "crates/physical-sim-results" }
 
 # external, pinned centrally. Add here, not in a crate, so versions stay one-per-workspace.
 anyhow = "1"
@@ -66,3 +67,6 @@ rattler_repodata_gateway = { version = "0.38.7", features = ["gateway"] }
 rattler_shell = "0.29.13"
 rattler_solve = { version = "14.0.0", default-features = false, features = ["resolvo"] }
 rattler_virtual_packages = "8.1.10"
+# simulation results (physical-sim-results): VTK XML is zlib-compressed, base64-encoded XML
+flate2 = "1"
+quick-xml = "0.38"

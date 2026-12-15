@@ -2,7 +2,7 @@ id = "sfepy"
 name = "SfePy"
 version = "2026.3"
 summary = "Finite element analysis of PDEs in Python, with problem description files run by sfepy-run."
-domains = ["fea", "pde"]
+domains = ["fea", "thermal"]
 homepage = "https://sfepy.org"
 license = "BSD-3-Clause"
 gpu = "none"
@@ -11,6 +11,10 @@ platforms = ["linux-64"]
 channels = ["conda-forge"]
 specs = ["sfepy ==2026.3", "python 3.12.*", "numpy", "meshio", "python-gmsh"]
 programs = ["python", "sfepy-run"]
+
+[results]
+formats = ["vtk", "vtu"]
+how = 'SfePy writes <name>.vtk (or .h5 with output_format); give show_simulation the .vtk of the step to show.'
 
 [check]
 program = "python"

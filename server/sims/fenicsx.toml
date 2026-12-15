@@ -2,7 +2,7 @@ id = "fenicsx"
 name = "FEniCSx"
 version = "0.11.0"
 summary = "FEniCSx (dolfinx) finite element library for PDEs, driven from Python; MPI for parallel runs."
-domains = ["fea", "pde"]
+domains = ["fea", "thermal"]
 homepage = "https://fenicsproject.org"
 license = "LGPL-3.0-or-later"
 gpu = "none"
@@ -11,6 +11,10 @@ platforms = ["linux-64"]
 channels = ["conda-forge"]
 specs = ["fenics-dolfinx ==0.11.0", "python 3.12.*", "numpy", "meshio", "python-gmsh", "mpich"]
 programs = ["python", "mpirun"]
+
+[results]
+formats = ["vtu", "pvd"]
+how = 'Write with dolfinx.io.VTKFile(comm, "out/result.pvd", "w").write_function(u, t); give show_simulation the .pvd (or one .vtu).'
 
 [check]
 program = "python"

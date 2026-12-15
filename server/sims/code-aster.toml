@@ -13,6 +13,10 @@ specs = ["code-aster ==18.1.17"]
 programs = ["run_aster"]
 system_programs = ["run_aster"]
 
+[results]
+formats = ["vtu", "vtk"]
+how = '''Write results with IMPR_RESU(FORMAT="MED"), convert the .med to .vtu with the meshio simulator, and give show_simulation the .vtu.'''
+
 [check]
 program = "run_aster"
 args = ["--version"]

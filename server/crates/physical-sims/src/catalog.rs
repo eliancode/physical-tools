@@ -61,9 +61,54 @@ pub struct Simulator {
     /// Names looked up on PATH only to report a copy that is not ours. Never used or changed by the manager.
     #[serde(default)]
     pub system_programs: Vec<String>,
+    /// PyPI requirements installed into the environment after the conda packages, for engines that are only on
+    /// PyPI. Each pins an exact version (`name ==1.2.3`). Their dependencies that conda already installed are kept;
+    /// the rest come from PyPI.
+    #[serde(default)]
+    pub pypi: Vec<String>,
+    /// A build from source, for engines on neither conda-forge nor PyPI. `specs` then lists the build tools and
+    /// libraries, which the build uses from the environment.
+    #[serde(default)]
+    pub source: Option<Source>,
+    /// How the engine's output becomes the simulation card's result.
+    pub results: Results,
     pub check: Check,
     pub usage: Usage,
 }
+
+/// A source archive and the commands that build and install it into the environment.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Source {
+    /// A `.tar.gz`, `.tar.xz`, `.tar.bz2` or `.zip` over https. Its name must contain the entry's version.
+    pub url: String,
+    /// The archive's SHA-256, lowercase hex. A download with another hash is refused.
+    pub sha256: String,
+    /// Commands run in order, without a shell, in the activated environment. `{src}` is the unpacked source,
+    /// `{build}` an empty build folder, `{prefix}` the environment and `{jobs}` the number of CPUs. The first word
+    /// is looked up in the environment's `bin/` first.
+    pub build: Vec<Vec<String>>,
+    /// Shown before an install, so the person knows it is slow.
+    pub approx_build_minutes: u32,
+}
+
+/// The result formats an engine writes that the card reads, and how to get there.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Results {
+    /// File formats, from [`RESULT_FORMATS`].
+    pub formats: Vec<String>,
+    /// One or two sentences for the agent: which file to give `show_simulation`, and any conversion step first.
+    pub how: String,
+}
+
+/// Domains an entry may list.
+pub const DOMAINS: &[&str] = &[
+    "fea", "thermal", "cfd", "motion", "softbody", "meshing", "results",
+];
+
+/// Result formats the card reads (see `physical-sim-results`).
+pub const RESULT_FORMATS: &[&str] = &["frd", "vtu", "vtp", "vtk", "pvd", "series", "json", "csv"];
 
 /// The smoke check. An install counts only once it passes: the program runs in the activated environment and
 /// `expect` must appear in its stdout or stderr.
@@ -173,17 +218,79 @@ pub fn validate(file: &str, sim: &Simulator) -> Result<(), Vec<String>> {
     if !valid_id(&sim.id) {
         problems.push(format!("the id `{}` must match ^[a-z0-9-]+$", sim.id));
     }
-    match sim.specs.first() {
-        None => problems.push("`specs` must not be empty".to_string()),
-        Some(first) => {
-            let pinned = first.split_once("==").map(|(_, v)| v.trim());
-            if pinned != Some(sim.version.as_str()) {
-                problems.push(format!(
-                    "the first spec `{first}` must pin the version with `== {}`",
-                    sim.version
-                ));
-            }
+    let pins =
+        |req: &str| req.split_once("==").map(|(_, v)| v.trim()) == Some(sim.version.as_str());
+    if sim.specs.is_empty() {
+        problems.push("`specs` must not be empty".to_string());
+    }
+    // The engine itself is the first PyPI requirement, the source archive, or the first conda spec.
+    if let Some(source) = &sim.source {
+        if !sim.pypi.is_empty() {
+            problems.push(
+                "an entry builds from `source` or installs from `pypi`, not both".to_string(),
+            );
         }
+        if !source.url.starts_with("https://") || !source.url.contains(&sim.version) {
+            problems.push(format!(
+                "the source url must be https and contain the version `{}`",
+                sim.version
+            ));
+        }
+        if source.sha256.len() != 64
+            || !source
+                .sha256
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            problems.push("the source `sha256` must be 64 lowercase hex characters".to_string());
+        }
+        if source.build.is_empty() || source.build.iter().any(|c| c.is_empty()) {
+            problems.push("the source `build` needs at least one non-empty command".to_string());
+        }
+    } else if let Some(first) = sim.pypi.first() {
+        if !pins(first) {
+            problems.push(format!(
+                "the first PyPI requirement `{first}` must pin the version with `== {}`",
+                sim.version
+            ));
+        }
+    } else if let Some(first) = sim.specs.first()
+        && !pins(first)
+    {
+        problems.push(format!(
+            "the first spec `{first}` must pin the version with `== {}`",
+            sim.version
+        ));
+    }
+    for req in &sim.pypi {
+        if !req.contains("==") {
+            problems.push(format!(
+                "the PyPI requirement `{req}` must pin a version with `==`"
+            ));
+        }
+    }
+    for d in &sim.domains {
+        if !DOMAINS.contains(&d.as_str()) {
+            problems.push(format!(
+                "the domain `{d}` is not one of {}",
+                DOMAINS.join(", ")
+            ));
+        }
+    }
+    if sim.domains.is_empty() {
+        problems.push("`domains` must not be empty".to_string());
+    }
+    for f in &sim.results.formats {
+        if !RESULT_FORMATS.contains(&f.as_str()) {
+            problems.push(format!(
+                "the result format `{f}` is not one of {}",
+                RESULT_FORMATS.join(", ")
+            ));
+        }
+    }
+    let how = sim.results.how.trim();
+    if how.is_empty() || how.chars().count() > 400 {
+        problems.push("`results.how` must be 1 to 400 characters".to_string());
     }
     if !(sim.programs.len() == 1 && sim.programs[0] == "*") {
         if sim.programs.is_empty() {

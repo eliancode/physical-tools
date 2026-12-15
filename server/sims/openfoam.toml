@@ -13,6 +13,10 @@ specs = ["openfoam ==2412"]
 programs = ["*"]
 system_programs = ["simpleFoam"]
 
+[results]
+formats = ["vtu", "vtk", "series"]
+how = 'After solving, run program "foamToVTK" (add "-latestTime" for the last step); give show_simulation the internal-mesh file under VTK/ (or the .vtm.series).'
+
 [check]
 program = "simpleFoam"
 args = ["-help"]

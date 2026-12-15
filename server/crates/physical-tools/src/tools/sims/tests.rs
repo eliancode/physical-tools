@@ -31,7 +31,7 @@ async fn list_shows_each_simulator_with_its_status_and_the_store() {
     let fake = &rows[0];
     assert_eq!(fake["status"], "installed");
     assert_eq!(fake["size_is_approx"], false);
-    assert_eq!(fake["domains"], json!(["test"]));
+    assert_eq!(fake["domains"], json!(["fea"]));
     assert_eq!(rows[1]["status"], "not_installed");
     assert_eq!(rows[1]["size_is_approx"], true);
     assert!(out["table"].as_str().unwrap().contains("ghost"));

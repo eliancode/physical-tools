@@ -13,6 +13,10 @@ specs = ["calculix ==2.24"]
 programs = ["ccx"]
 system_programs = ["ccx"]
 
+[results]
+formats = ["frd"]
+how = 'Give show_simulation the job.frd that ccx writes next to job.inp.'
+
 [check]
 program = "ccx"
 args = ["-v"]

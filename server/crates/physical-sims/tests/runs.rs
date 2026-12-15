@@ -23,7 +23,7 @@ id = "{id}"
 name = "Fake {id}"
 version = "1.0"
 summary = "A stand-in simulator for tests."
-domains = ["test"]
+domains = ["fea"]
 homepage = "https://example.invalid"
 license = "MIT"
 gpu = "none"
@@ -32,6 +32,10 @@ platforms = ["linux-64"]
 channels = ["conda-forge"]
 specs = ["{id} ==1.0"]
 programs = ["work", "sleepy", "fail", "envprint"]
+
+[results]
+formats = ["vtu"]
+how = "Test only."
 
 [check]
 program = "work"

@@ -2,7 +2,7 @@ id = "gmsh"
 name = "Gmsh"
 version = "4.15.2"
 summary = "Mesh generator: geometry from .geo files or Python, writes .msh meshes for solvers."
-domains = ["mesh"]
+domains = ["meshing"]
 homepage = "https://gmsh.info"
 license = "GPL-2.0-or-later"
 gpu = "none"
@@ -12,6 +12,10 @@ channels = ["conda-forge"]
 specs = ["gmsh ==4.15.2", "python-gmsh ==4.15.2", "python 3.12.*"]
 programs = ["gmsh", "python"]
 system_programs = ["gmsh"]
+
+[results]
+formats = ["vtk", "vtu"]
+how = 'Export the mesh with gmsh -3 part.geo -format vtk -o part.vtk to view it; solvers take .msh or .inp.'
 
 [check]
 program = "gmsh"

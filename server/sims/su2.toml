@@ -13,6 +13,10 @@ specs = ["su2 ==8.5.0"]
 programs = ["SU2_CFD", "SU2_DEF", "SU2_SOL"]
 system_programs = ["SU2_CFD"]
 
+[results]
+formats = ["vtu", "vtk"]
+how = 'Set OUTPUT_FILES= (RESTART, PARAVIEW) in the .cfg; SU2 writes flow.vtu. Give show_simulation flow.vtu.'
+
 [check]
 program = "SU2_CFD"
 args = ["--help"]
