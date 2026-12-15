@@ -1,0 +1,36 @@
+id = "genesis"
+name = "Genesis"
+version = "1.5.1"
+summary = "Genesis physics simulator with rigid and soft bodies, on CPU or GPU, driven from Python (genesis module)."
+domains = ["motion", "softbody"]
+homepage = "https://genesis-embodied-ai.github.io"
+license = "Apache-2.0"
+gpu = "optional"
+approx_size_mb = 6000
+platforms = ["linux-64"]
+channels = ["conda-forge"]
+specs = ["genesis-world ==1.5.1", "python 3.12.*"]
+programs = ["python"]
+
+[results]
+formats = ["json"]
+how = 'The script writes result.json in the card format: {"format":"physical-sim-result","version":1,"times":[...],"bodies":[{"name":..,"shape":{"type":"box","size":[..]},"poses":[[x,y,z,qw,qx,qy,qz],...]}]}. Give show_simulation that file.'
+
+[check]
+program = "python"
+args = ["-c", "import glob, json, os, sys; import genesis as gs; meta = glob.glob(os.path.join(sys.prefix, 'conda-meta', 'genesis-world-*.json'))[0]; print('genesis-world', json.load(open(meta))['version'], 'import ok')"]
+expect = "genesis-world 1.5.1 import ok"
+
+[usage]
+notes = """
+Input: a Python script that calls gs.init, creates gs.Scene(), adds entities with scene.add_entity(gs.morphs.Box(...))
+and calls scene.build() once.
+Run: run_simulation with program "python", args ["simulate.py"], cwd = the folder with the script.
+Start: gs.init(backend=gs.cpu) for a CPU run, or gs.gpu on a machine with a GPU.
+Loop: scene.step() once per time step. Read entity.get_pos() and entity.get_quat() after each step.
+Writes: only what the script writes. Write result.json yourself (format in the results notes).
+Pitfall: nothing steps before scene.build(). Add every entity before the build call.
+Pitfall: quaternions are w x y z, the same order as the result format.
+Pitfall: the first run compiles kernels and is slow. Later runs reuse the cache.
+Pitfall: the environment is large (PyTorch). Expect several GB on disk.
+"""

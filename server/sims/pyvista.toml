@@ -1,0 +1,34 @@
+id = "pyvista"
+name = "PyVista"
+version = "0.49.3"
+summary = "PyVista: Python interface to VTK for reading, plotting and screenshots of meshes and results."
+domains = ["meshing", "results"]
+homepage = "https://docs.pyvista.org"
+license = "MIT"
+gpu = "none"
+approx_size_mb = 2600
+platforms = ["linux-64"]
+channels = ["conda-forge"]
+specs = ["pyvista ==0.49.3", "python 3.12.*"]
+programs = ["python"]
+
+[results]
+formats = ["vtu", "vtp", "vtk", "pvd"]
+how = 'PyVista does not write the card data. Give show_simulation the VTK result file the solver wrote (.vtu, .pvd or .vtk), not a PNG screenshot.'
+
+[check]
+program = "python"
+args = ["-c", "import pyvista; print(pyvista.__version__)"]
+expect = "0.49"
+
+[usage]
+notes = """
+Input: VTK files (.vtu, .vtp, .vtk, .pvd) from a solver, or a mesh that meshio converted.
+Run: run_simulation with program "python", args ["inspect.py"], cwd = the folder with the script.
+Headless: plotter = pv.Plotter(off_screen=True), then plotter.add_mesh(...) and plotter.show(screenshot="out.png").
+Never call plot() or show() without off_screen=True: that opens a window and fails without a display.
+Read: mesh = pv.read("result.vtu"); print(mesh.bounds, mesh.array_names).
+Writes: only what the script writes (PNG screenshots, or new VTK files).
+Pitfall: with no display, VTK prints "bad X server connection" on stderr. The screenshot is still written, so check the file.
+Pitfall: list the point and cell arrays (mesh.array_names) before you read one; a wrong name raises a KeyError.
+"""

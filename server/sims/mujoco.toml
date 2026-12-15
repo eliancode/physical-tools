@@ -1,0 +1,35 @@
+id = "mujoco"
+name = "MuJoCo"
+version = "3.17.0"
+summary = "MuJoCo physics engine: rigid bodies, joints, contacts and actuators, driven from Python."
+domains = ["motion"]
+homepage = "https://github.com/deepmind/mujoco"
+license = "Apache-2.0"
+gpu = "none"
+approx_size_mb = 360
+platforms = ["linux-64"]
+channels = ["conda-forge"]
+specs = ["mujoco ==3.17.0", "python 3.12.*"]
+programs = ["python"]
+
+[results]
+formats = ["json"]
+how = 'The script writes result.json in the card format: {"format":"physical-sim-result","version":1,"times":[...],"bodies":[{"name":..,"shape":{"type":"box","size":[..]},"poses":[[x,y,z,qw,qx,qy,qz],...]}]}. Give show_simulation that file.'
+
+[check]
+program = "python"
+args = ["-c", "import mujoco; print(mujoco.__version__)"]
+expect = "3.17"
+
+[usage]
+notes = """
+Input: a Python script that builds the model from MJCF XML (mujoco.MjModel.from_xml_string or from_xml_path).
+Run: run_simulation with program "python", args ["simulate.py"], cwd = the folder with the script.
+Loop: data = mujoco.MjData(model); then mujoco.mj_step(model, data) once per time step. Read data.xpos
+(body positions) and data.xquat (body quaternions, w x y z) after each step. Body 0 is the world; your bodies start at 1.
+Writes: only what the script writes. Write result.json yourself (format in the results notes).
+Pitfall: importing mujoco without a display works for physics. Rendering (mujoco.Renderer) needs
+MUJOCO_GL=egl (or osmesa) set before the import, or it fails with a GL error.
+Pitfall: units are SI (metres, kilograms, seconds). Set timestep in the MJCF option tag, not in code.
+Pitfall: quaternions are w x y z, the same order as the result format. PyBullet and SciPy use x y z w.
+"""

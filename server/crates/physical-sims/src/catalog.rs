@@ -22,6 +22,15 @@ const BUILTIN: &[(&str, &str)] = &[
     ("gmsh.toml", include_str!("../../../sims/gmsh.toml")),
     ("openfoam.toml", include_str!("../../../sims/openfoam.toml")),
     ("su2.toml", include_str!("../../../sims/su2.toml")),
+    ("mujoco.toml", include_str!("../../../sims/mujoco.toml")),
+    ("chrono.toml", include_str!("../../../sims/chrono.toml")),
+    ("pybullet.toml", include_str!("../../../sims/pybullet.toml")),
+    ("genesis.toml", include_str!("../../../sims/genesis.toml")),
+    ("warp.toml", include_str!("../../../sims/warp.toml")),
+    ("taichi.toml", include_str!("../../../sims/taichi.toml")),
+    ("meshio.toml", include_str!("../../../sims/meshio.toml")),
+    ("pyvista.toml", include_str!("../../../sims/pyvista.toml")),
+    ("elmer.toml", include_str!("../../../sims/elmer.toml")),
 ];
 
 /// Longest usage note an agent gets. Longer notes waste the agent's context; the catalog test enforces this.
@@ -348,19 +357,28 @@ mod tests {
     }
 
     #[test]
-    fn the_first_catalog_has_the_eight_decided_simulators() {
+    fn the_catalog_has_the_decided_simulators() {
         let catalog = Catalog::builtin().unwrap();
         assert_eq!(
             catalog.ids(),
             vec![
                 "calculix",
+                "chrono",
                 "code-aster",
+                "elmer",
                 "fenicsx",
+                "genesis",
                 "gmsh",
+                "meshio",
+                "mujoco",
                 "openfoam",
+                "pybullet",
+                "pyvista",
                 "scikit-fem",
                 "sfepy",
-                "su2"
+                "su2",
+                "taichi",
+                "warp"
             ]
         );
     }
