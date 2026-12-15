@@ -15,8 +15,8 @@ mod memory;
 mod preview;
 mod print;
 mod show;
-mod simulation_card;
 mod sims;
+mod simulation_card;
 mod slice;
 
 use crate::{ToolError, ToolRegistry};

@@ -2921,6 +2921,7 @@ dependencies = [
  "physical-device-cc2",
  "physical-gcode",
  "physical-printing",
+ "physical-sim-results",
  "physical-sims",
  "physical-store",
  "physical-tools",

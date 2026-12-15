@@ -135,8 +135,13 @@ pub fn read_dataset(path: &Path) -> Result<Dataset, ResultError> {
         other => Err(ResultError::format(
             path,
             format!(
-                "`.{other}` is not a result format the card reads. It reads {}; convert other formats to .vtu \
-                 with the meshio simulator",
+                "{} is not a result format the card reads. It reads {}; convert other formats to .vtu with the \
+                 meshio simulator",
+                if other.is_empty() {
+                    "a file without an extension".to_string()
+                } else {
+                    format!("`.{other}`")
+                },
                 EXTENSIONS
                     .iter()
                     .map(|e| format!(".{e}"))

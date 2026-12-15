@@ -299,7 +299,9 @@ fn plan(input: &Input) -> Result<Plan, ToolError> {
         }
         if let Some(k) = f.factor {
             if !k.is_finite() || k == 0.0 {
-                return Err(bad("A field's `factor` must be a finite number other than 0."));
+                return Err(bad(
+                    "A field's `factor` must be a finite number other than 0.",
+                ));
             }
             r.factor = k;
         }
@@ -351,11 +353,15 @@ fn plan(input: &Input) -> Result<Plan, ToolError> {
         req.max_steps = m;
     }
 
-    let mode = input.scale.mode.as_deref().unwrap_or(match input.scale.limit {
-        Some(_) => "limit",
-        None if input.scale.min.is_some() || input.scale.max.is_some() => "fixed",
-        None => "auto",
-    });
+    let mode = input
+        .scale
+        .mode
+        .as_deref()
+        .unwrap_or(match input.scale.limit {
+            Some(_) => "limit",
+            None if input.scale.min.is_some() || input.scale.max.is_some() => "fixed",
+            None => "auto",
+        });
     let num = |v: Option<f64>| v.filter(|x| x.is_finite());
     match mode {
         "auto" => {}
@@ -506,7 +512,8 @@ impl Tool for ShowSimulation {
     }
 
     fn input_schema(&self) -> Value {
-        let p3 = json!({"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3});
+        let p3 =
+            json!({"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3});
         json!({
             "type": "object",
             "required": ["view", "title", "results", "verdict", "reason"],

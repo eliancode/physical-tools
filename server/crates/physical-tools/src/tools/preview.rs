@@ -173,9 +173,9 @@ impl PreviewData {
         })?;
         let kind_owned = kind.to_string();
         let pages = tokio::task::spawn_blocking(move || match kind_owned.as_str() {
-            "gcode" => Ok(Paged::Values(preview::gcode_pages(&String::from_utf8_lossy(
-                &data,
-            )))),
+            "gcode" => Ok(Paged::Values(preview::gcode_pages(
+                &String::from_utf8_lossy(&data),
+            ))),
             "simulation" => {
                 let r: physical_sim_results::SimResult = serde_json::from_slice(&data)
                     .map_err(|e| format!("the stored file is not a simulation result: {e}"))?;

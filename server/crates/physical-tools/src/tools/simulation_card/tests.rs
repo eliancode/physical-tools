@@ -133,7 +133,11 @@ async fn mistakes_are_refused_with_what_to_do() {
     assert!(refused(v).await.contains("at most 160"));
 
     let mut v = field_card(&run);
-    v["labels"] = json!((0..6).map(|i| json!({"at": [0, 0, i], "text": "x"})).collect::<Vec<_>>());
+    v["labels"] = json!(
+        (0..6)
+            .map(|i| json!({"at": [0, 0, i], "text": "x"}))
+            .collect::<Vec<_>>()
+    );
     assert!(refused(v).await.contains("At most 5"));
 
     let mut v = field_card(&run);

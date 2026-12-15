@@ -21,6 +21,7 @@ physical-workers.workspace = true
 # `fakes`: the in-memory services behind `run --demo` and the not-yet-integrated spots in `wiring.rs`.
 physical-api = { workspace = true, features = ["fakes"] }
 physical-sims.workspace = true
+physical-sim-results.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 axum.workspace = true

@@ -161,6 +161,18 @@ pub enum SimCommand {
         #[command(flatten)]
         cfg: ConfigArg,
     },
+    /// Read a result file as the simulation card would and say what it holds: steps, fields with their ranges, the
+    /// surfaces and lines, bodies, particles, plots. Reads .vtu .vtp .vtk .pvd .series .frd, the JSON result
+    /// format and .csv.
+    Result {
+        path: PathBuf,
+        /// A field to read, as `array` or `array:component` (component: magnitude, von_mises, max_principal,
+        /// min_principal or an index). Repeat for more. Omitted: chosen from the file.
+        #[arg(long)]
+        field: Vec<String>,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 /// Runs one `sim` subcommand. `true` on success; a failure has already been printed.
@@ -242,6 +254,7 @@ pub async fn run(command: SimCommand) -> bool {
             Err(e) => Err(e),
         },
         SimCommand::Gc { cfg } => open(cfg.config.as_deref()).and_then(|sims| gc(&sims.store)),
+        SimCommand::Result { path, field, json } => show_result(path, &field, json),
     };
     match result {
         Ok(ok) => ok,
@@ -1120,5 +1133,110 @@ mod tests {
             pid: 1,
         });
         assert_eq!(line, "failed 2026-12-08 10:02: the smoke check failed");
+    }
+}
+
+/// `sim result`: converts the file like `show_simulation` and prints a summary of what the card would draw.
+fn show_result(path: PathBuf, fields: &[String], json: bool) -> anyhow::Result<bool> {
+    use physical_sim_results::{Component, FieldRequest, Request};
+    let mut req = Request::new(path);
+    for f in fields {
+        let (name, comp) = f.split_once(':').unwrap_or((f, "auto"));
+        let mut r = FieldRequest::new(name);
+        r.component = match comp {
+            "auto" => Component::Auto,
+            "magnitude" => Component::Magnitude,
+            "von_mises" => Component::VonMises,
+            "max_principal" => Component::MaxPrincipal,
+            "min_principal" => Component::MinPrincipal,
+            i => Component::Index(i.parse().map_err(|_| {
+                anyhow::anyhow!(
+                    "`{comp}` is not a component: use magnitude, von_mises, max_principal, min_principal or an index"
+                )
+            })?),
+        };
+        req.fields.push(r);
+    }
+    let r = physical_sim_results::convert(&req)?;
+    if json {
+        let summary = serde_json::json!({
+            "times": r.times,
+            "time_unit": r.time_unit,
+            "bbox": r.bbox,
+            "fields": r.fields,
+            "objects": r.objects.iter().map(|o| serde_json::json!({
+                "name": o.name, "role": o.role, "vertices": o.vertex_count(),
+                "triangles": o.triangles.len() / 3, "lines": o.strips.len().saturating_sub(1),
+            })).collect::<Vec<_>>(),
+            "bodies": r.bodies.iter().map(|b| &b.name).collect::<Vec<_>>(),
+            "particles": r.particles.iter().map(|p| &p.name).collect::<Vec<_>>(),
+            "series": r.series.iter().map(|s| &s.name).collect::<Vec<_>>(),
+            "numbers": r.number_count(),
+            "notes": r.notes,
+        });
+        println!("{}", serde_json::to_string_pretty(&summary)?);
+        return Ok(true);
+    }
+    let (first, last) = (r.times[0], r.times[r.times.len() - 1]);
+    println!(
+        "{} step(s), t = {first} to {last} {}",
+        r.times.len(),
+        r.time_unit
+    );
+    let b = r.bbox.or_unit();
+    println!(
+        "size {:.4} x {:.4} x {:.4}",
+        b.max[0] - b.min[0],
+        b.max[1] - b.min[1],
+        b.max[2] - b.min[2]
+    );
+    for o in &r.objects {
+        let role = serde_json::to_value(o.role)?;
+        println!(
+            "{:<12} {:<12} {} vertices, {} triangles, {} lines",
+            o.name,
+            role.as_str().unwrap_or(""),
+            o.vertex_count(),
+            o.triangles.len() / 3,
+            o.strips.len().saturating_sub(1)
+        );
+    }
+    for f in &r.fields {
+        println!(
+            "field  {:<28} {} to {} {}",
+            f.label,
+            significant(f.range[0]),
+            significant(f.range[1]),
+            f.unit
+        );
+    }
+    for b in &r.bodies {
+        println!("body   {}", b.name);
+    }
+    for p in &r.particles {
+        let n = p.positions.first().map_or(0, |v| v.len() / 3);
+        println!("particles {} ({n})", p.name);
+    }
+    for s in &r.series {
+        println!("plot   {} ({} points)", s.name, s.x.len());
+    }
+    for n in &r.notes {
+        println!("note   {n}");
+    }
+    Ok(true)
+}
+
+/// `x` with four significant digits, in scientific notation when very small or large.
+fn significant(x: f64) -> String {
+    if x == 0.0 || !x.is_finite() {
+        return x.to_string();
+    }
+    let decimals = 3 - x.abs().log10().floor() as i32;
+    if (0..=8).contains(&decimals) {
+        format!("{x:.*}", decimals as usize)
+    } else if decimals < 0 && decimals > -6 {
+        format!("{x:.0}")
+    } else {
+        format!("{x:.3e}")
     }
 }
