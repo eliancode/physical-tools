@@ -86,18 +86,18 @@ themselves, in the engines' own formats. There are no tools for one kind of obje
 
 ### Principles
 
-- **Our own installer, in Rust.** **(decided)** No `pixi`, `conda` or `pip` process. Conda-forge packages go through the
+- **Our own installer, in Rust.** No `pixi`, `conda` or `pip` process. Conda-forge packages go through the
   [rattler](https://github.com/conda/rattler) crates, the library `pixi` is built on. Two backends cover what conda-forge
   does not have: a **PyPI** backend for Taichi (wheels only, exact `==` pins, SHA-256 checked, no source builds, no
-  backtracking: a conflict is an error that names both sides), and a **source** backend for Elmer FEM (an archive
+  backtracking: a conflict is an error that says which package to pin), and a **source** backend for Elmer FEM (an archive
   pinned by SHA-256, built with the catalog's commands in the engine's environment).
-- **Nothing implicit.** **(decided)** A run on an engine that is not installed fails with `not_installed` and the exact
+- **Nothing implicit.** A run on an engine that is not installed fails with `not_installed` and the exact
   install call. Only `install` installs, and nothing is downloaded by a run.
 - **Installed means verified.** An engine counts as installed once its smoke check passes and its receipt is written.
   An interrupted or failed install shows as `broken`.
-- **One store per user, no sudo.** **(decided)** Under the server's data directory, shared by every agent, project and
+- **One store per user, no sudo.** Under the server's data directory, shared by every agent, project and
   the CLI. A copy found on the system is reported as a system copy and never used or changed.
-- **Agents may do everything the CLI can.** **(decided)** Limits are enforced at the call, for agents and the person
+- **Agents may do everything the CLI can.** Limits are enforced at the call, for agents and the person
   alike: an install needs twice the engine's approximate size free on disk; an engine a run uses cannot be uninstalled;
   at most `max_parallel_runs` runs go at once; an agent's folder must be inside the project `roots`.
 - **Not a sandbox.** A run is a program from the engine's environment, run as the person's OS user with a clean
@@ -253,11 +253,11 @@ enabled = false                # true: append to <data_dir>/print-log.jsonl
 ```
 
 - The server writes a `print` line when a print ends (done, failed or cancelled), with the printer, filament, preset
-  family, settings changed, weight and time from the print request.
+  family, settings changed, weight, estimated time and size from the print request.
 - An agent writes an `outcome` line when the person says how the print turned out (`record_observation` with the
   print request's id).
 - `physical-server print-log [--json]` shows the two joined per print. A field the server does not know is `null`, not a
-  guess: today that is the part's size and its actual print time.
+  guess: today that is the actual print time and the names of the slicer presets (only their family is known).
 
 It builds on the [memory of the physical world](agents.md#the-memory-of-the-physical-world) and stays on the machine.
 Later, it could help build a model of how this printer prints.
