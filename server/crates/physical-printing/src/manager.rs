@@ -909,6 +909,13 @@ impl PrintService for PrintManager {
             bed_c: report.max_bed_c,
             preset_family: profile.preset_family.clone(),
             settings: new.settings.clone(),
+            size_mm: {
+                let [x0, y0, z0, x1, y1, z1] = report.bounds_mm;
+                let size = [x1 - x0, y1 - y0, z1 - z0];
+                size.iter()
+                    .all(|v| v.is_finite() && *v >= 0.0)
+                    .then_some(size)
+            },
         };
 
         let _g = self.cmd.lock().await;

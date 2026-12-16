@@ -1,0 +1,33 @@
+id = "fenicsx"
+name = "FEniCSx"
+version = "0.11.0"
+summary = "FEniCSx (dolfinx) finite element library for PDEs, driven from Python; MPI for parallel runs."
+domains = ["fea", "thermal"]
+homepage = "https://fenicsproject.org"
+license = "LGPL-3.0-or-later"
+gpu = "none"
+approx_size_mb = 2050
+platforms = ["linux-64"]
+channels = ["conda-forge"]
+specs = ["fenics-dolfinx ==0.11.0", "python 3.12.*", "numpy", "meshio", "python-gmsh", "mpich"]
+programs = ["python", "mpirun"]
+
+[results]
+formats = ["vtu", "pvd"]
+how = 'Write with dolfinx.io.VTKFile(comm, "out/result.pvd", "w").write_function(u, t); give show_simulation the .pvd (or one .vtu).'
+
+[check]
+program = "python"
+args = ["-c", "import dolfinx; print(dolfinx.__version__)"]
+expect = "0.11"
+
+[usage]
+notes = """
+Input: a Python script that uses dolfinx (mesh, fem, io, plus ufl for the weak form).
+Run: run_simulation with program "python", args ["solve.py"], cwd = the folder with the script.
+Parallel: program "mpirun", args ["-n", "4", "python", "solve.py"]. The mesh is partitioned by dolfinx.
+Meshes come from dolfinx.mesh.create_* or from a gmsh .msh file (the gmsh entry writes one).
+Writes what the script writes; the usual choice is XDMF (.xdmf with .h5) for ParaView.
+Pitfall: "python" is this environment's Python. Plain system python has no dolfinx.
+Pitfall: write output from rank 0 only in scripts that print or plot, or the logs interleave.
+"""

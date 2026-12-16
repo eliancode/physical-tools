@@ -1,0 +1,35 @@
+id = "chrono"
+name = "Project Chrono"
+version = "10.0.0"
+summary = "Project Chrono multibody dynamics and soft bodies, driven from Python (pychrono)."
+domains = ["motion", "softbody"]
+homepage = "https://projectchrono.org"
+license = "BSD-3-Clause"
+gpu = "none"
+approx_size_mb = 1420
+platforms = ["linux-64"]
+channels = ["conda-forge"]
+specs = ["pychrono ==10.0.0", "python 3.12.*"]
+programs = ["python"]
+
+[results]
+formats = ["json"]
+how = 'The script writes result.json in the card format: {"format":"physical-sim-result","version":1,"times":[...],"bodies":[{"name":..,"shape":{"type":"box","size":[..]},"poses":[[x,y,z,qw,qx,qy,qz],...]}]}. Give show_simulation that file.'
+
+[check]
+program = "python"
+args = ["-c", "import glob, json, os, sys; import pychrono as chrono; chrono.ChSystemNSC().DoStepDynamics(0.001); meta = glob.glob(os.path.join(sys.prefix, 'conda-meta', 'pychrono-*.json'))[0]; print('pychrono', json.load(open(meta))['version'], 'step ok')"]
+expect = "pychrono 10.0.0 step ok"
+
+[usage]
+notes = """
+Input: a Python script that imports pychrono as chrono, builds a system and adds bodies and constraints.
+Run: run_simulation with program "python", args ["simulate.py"], cwd = the folder with the script.
+Loop: system = chrono.ChSystemNSC() (rigid contacts) or ChSystemSMC (penalty contacts), then
+system.SetGravitationalAcceleration(chrono.ChVector3d(0, 0, -9.81)) and system.DoStepDynamics(dt) once per step.
+Read body.GetPos() (a ChVector3d with x, y, z) and body.GetRot() (a ChQuaterniond with e0 e1 e2 e3) after each step.
+Writes: only what the script writes. Write result.json yourself (format in the results notes).
+Pitfall: the quaternion attributes are e0 e1 e2 e3 = w x y z, the same order as the result format.
+Pitfall: the class names are ChVector3d and ChQuaterniond (lowercase d). ChQuaternionD does not exist.
+Pitfall: units are SI. Keep dt small for stiff contacts and check that positions stay finite in the output.
+"""

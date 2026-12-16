@@ -1,0 +1,34 @@
+id = "calculix"
+name = "CalculiX"
+version = "2.24"
+summary = "Structural and thermal finite element solver (Abaqus-style .inp input)."
+domains = ["fea", "thermal"]
+homepage = "http://www.calculix.de"
+license = "GPL-2.0"
+gpu = "none"
+approx_size_mb = 100
+platforms = ["linux-64"]
+channels = ["conda-forge"]
+specs = ["calculix ==2.24"]
+programs = ["ccx"]
+system_programs = ["ccx"]
+
+[results]
+formats = ["frd"]
+how = 'Give show_simulation the job.frd that ccx writes next to job.inp.'
+
+[check]
+program = "ccx"
+args = ["-v"]
+expect = "2.24"
+
+[usage]
+notes = """
+Input: an Abaqus-style deck named job.inp (keywords *NODE, *ELEMENT, *MATERIAL, *STEP ... *END STEP).
+Run: run_simulation with program "ccx", args ["-i", "job"], cwd = the folder holding job.inp.
+The -i value is the name WITHOUT .inp. "ccx job.inp" does not work.
+Writes in the same folder: job.dat (text results), job.frd (results for viewers), job.sta (step
+progress), job.cvg (convergence history). Stdout is the log.
+Pitfall: the exit code is not enough. Look for "*ERROR" lines in stdout and in job.sta.
+Pitfall: a non-converging step prints "*WARNING" and "increment ... cutback"; check job.cvg.
+"""

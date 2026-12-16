@@ -184,6 +184,27 @@ body.gone :is(#summary,#checks,#viewWrap,#controls,#full,#progress){display:none
 body.full main{display:flex;flex-direction:column;min-height:100dvh}
 body.full .view-wrap{flex:1 0 300px}
 body.full .stage{flex:1;height:auto}
+.tags{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.sim-tag{position:absolute;left:0;top:0;transform:translate(-50%,-100%);margin-top:-6px;padding:2px 7px;font-size:11px;font-weight:500;white-space:nowrap;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:var(--small)}
+.sim-tag.variant{font-size:12px;font-weight:600}
+#fieldPick{font:inherit;font-size:12px;color:inherit;background:var(--control);border:1px solid var(--input);border-radius:var(--small);min-height:28px;padding:3px 6px;max-width:100%}
+#scaleName{font-size:13px}
+#deformScale{font-variant-numeric:tabular-nums}
+.bar{position:relative;height:10px;margin:10px 0 4px;border:1px solid var(--line);border-radius:4px}
+.bar i{position:absolute;top:-4px;bottom:-4px;right:-1px;width:2px;background:var(--ink)}
+.bar-ends{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.swatch{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;background:var(--sw,#ff00a0)}
+.reason{padding:12px var(--pad) 0;font-size:13px}
+.plot{padding:12px var(--pad) 6px;border-top:1px solid var(--line)}
+.plot svg{display:block;width:100%;height:260px;overflow:visible}
+.plot text{font-size:11px;fill:var(--muted)}
+.plot .axis{stroke:var(--line)}
+.plot .grid{stroke:var(--line);stroke-width:1;opacity:.6}
+.plot .series{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.plot .marker{stroke:var(--paper);stroke-width:2}
+.plot-keys{gap:4px 14px;font-size:12px;color:var(--muted);margin-bottom:6px}
+.plot-keys span:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--sw)}
+.readout{min-height:1.45em;font-size:12px;color:var(--muted);margin-top:6px}
 @media(max-width:600px){
   .hint{display:none}
   .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -266,6 +287,7 @@ body.full .stage{flex:1;height:auto}
   <section class="view-wrap" id="viewWrap" aria-label="3D preview" hidden>
     <div class="stage">
       <div id="view" class="view"></div>
+      <div id="tags" class="tags" hidden></div>
       <div class="no-paths row" id="noPaths" hidden>No visible paths<button id="showPaths">Show all</button></div>
       <svg id="axes" class="axes" viewBox="-36 -36 72 72" aria-hidden="true"></svg>
       <div class="hint">Drag to orbit &middot; Scroll to zoom</div>
@@ -292,6 +314,18 @@ body.full .stage{flex:1;height:auto}
     </div>
     <div class="row legend" id="legend" role="group" aria-label="Visible paths"></div>
   </section>
+  <section id="scale" class="controls" aria-label="Colour scale" hidden>
+    <div class="row">
+      <select id="fieldPick" aria-label="Field"></select>
+      <strong id="scaleName"></strong>
+      <span class="grow"></span>
+      <button id="deform" aria-pressed="true" hidden>Deformed</button><span id="deformScale" class="muted" hidden></span>
+    </div>
+    <div class="bar" id="bar" role="img" aria-label="Colour scale"><i id="barLimit" hidden></i></div>
+    <div class="bar-ends"><span id="scaleMin"></span><span id="scaleMax"></span></div>
+    <div class="row muted" id="overKey" hidden><span class="swatch"></span><span id="overText"></span></div>
+  </section>
+  <section id="plot" class="plot" aria-label="Plot" hidden></section>
   <section id="summary" hidden aria-label="Properties"></section>
   <section id="checks" hidden aria-label="Safety checks"></section>
 </main>
@@ -306,7 +340,7 @@ body.full .stage{flex:1;height:auto}
     summary: $('summary'), checks: $('checks'), view: $('view'), full: $('full'),
     controls: $('controls'), prev: $('prev'), next: $('next'), slider: $('slider'),
     layerLabel: $('layerLabel'), progress: $('progress'), error: $('error'),
-    queue: $('queue'), viewWrap: $('viewWrap')
+    queue: $('queue'), viewWrap: $('viewWrap'), plot: $('plot')
   };
 
   function el(tag, cls, text) {
@@ -493,6 +527,7 @@ body.full .stage{flex:1;height:auto}
     Object.values(mats).forEach(function (m) { tintLine(m); });
     content.children.forEach(function (o) { if (o.isMesh) o.material.color.set(rgb('var(--accent-fill)')); });
     if (groundSpec) setGround(groundSpec);
+    if (load && load.sim) simRecolor();
     invalidate();
   }
 
@@ -580,6 +615,7 @@ body.full .stage{flex:1;height:auto}
       controls.update();
       drawAxes();
       renderer.render(scene, camera);
+      if (load && load.sim) drawTags();
     });
   }
 
@@ -776,6 +812,7 @@ body.full .stage{flex:1;height:auto}
   function currentLayer() { return Number(ui.slider.value) || 0; }
 
   function updateVisibility() {
+    if (load && load.sim) return simStepChanged();
     var n = currentLayer(), solo = pressed($('solo'));
     var visible = false;
     // Shade lower layers to show depth, keeping the current paths in their full legend colours.
@@ -1042,19 +1079,21 @@ body.full .stage{flex:1;height:auto}
     paths.wall.focus();
   };
   var playback = null;
+  function noun() { return load && load.sim ? 'steps' : 'layers'; }
   function pause() {
     clearInterval(playback);
     playback = null;
-    iconButton($('play'), 'run', 'Play layers');
+    iconButton($('play'), 'run', 'Play ' + noun());
   }
   $('play').onclick = function () {
     if (playback) return pause();
     if (ui.slider.value === ui.slider.max) step(-currentLayer());
-    iconButton(this, 'pause', 'Pause layers');
+    iconButton(this, 'pause', 'Pause ' + noun());
+    var tick = playTick();
     playback = setInterval(function () {
-      step(1);
+      step(tick.by);
       if (ui.slider.value === ui.slider.max) pause();
-    }, 120);
+    }, tick.every);
   };
   function step(d) {
     ui.slider.value = String(currentLayer() + d);
@@ -1660,6 +1699,653 @@ body.full .stage{flex:1;height:auto}
     } else refreshQueue();
   });
 
+  // ---------- simulation ----------
+  var VIEWS = ['field', 'flow', 'motion', 'plot', 'compare'];
+  var VERDICT = { ok: ['OK', 'good', 'tick'], fails: ['Fails', 'bad', 'alert'], unclear: ['Unclear', 'warn', 'alert'] };
+  var VIEW_ICON = { field: 'mesh', flow: 'grid', motion: 'sliders', plot: 'stack', compare: 'stack' };
+  var UNIT_MS = { s: 1000, ms: 1, us: 0.001, min: 60000, h: 3600000 };
+  var SERIES_COLOURS = ['--teal', '--purple', '--rose', '--amber', '--lime'];
+  var TAG_LIMIT = 5;
+  // Fixed colour scales, the same in light and dark themes: viridis, and Moreland's diverging map for signed values.
+  var VIRIDIS = [0x440154, 0x482475, 0x414487, 0x355f8d, 0x2a788e, 0x21908d, 0x22a884, 0x44bf70, 0x7ad151,
+    0xbddf26, 0xfde725];
+  var DIVERGING = [0x3b4cc0, 0xdddddd, 0xb40426];
+
+  function stops(hexes) {
+    return hexes.map(function (h) { return [h >> 16 & 255, h >> 8 & 255, h & 255].map(function (c) { return c / 255; }); });
+  }
+  var SEQUENTIAL = stops(VIRIDIS), SIGNED = stops(DIVERGING);
+  function ramp(list, t) {
+    var x = Math.min(Math.max(t, 0), 1) * (list.length - 1), i = Math.min(Math.floor(x), list.length - 2), f = x - i;
+    return list[i].map(function (c, k) { return c + (list[i + 1][k] - c) * f; });
+  }
+  function toLinear(c) { return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+  // Vertex colours are linear in three.js; the scales above are sRGB.
+  function linear(hex) {
+    return Float32Array.from([hex >> 16 & 255, hex >> 8 & 255, hex & 255], function (c) { return toLinear(c / 255); });
+  }
+  var NAN_LIN = linear(0x888888), OVER_LIN = linear(0xff00a0);
+
+  function isNum(x) { return typeof x === 'number' && isFinite(x); }
+  function isDone(a) { return a.got >= a.need; }
+  function fmt(x) { return String(Number(Number(x).toPrecision(3))); }
+  function put(out, at, src, from) { out[at] = src[from]; out[at + 1] = src[from + 1]; out[at + 2] = src[from + 2]; }
+  function axisLabel(label, unit) { return unit ? label + ' (' + unit + ')' : label; }
+
+  // Z-up data to the scene's Y-up: (x, y, z) -> (x, z, -y). Positions and displacements alike.
+  function toYUp(arr) {
+    for (var i = 0; i + 2 < arr.length; i += 3) {
+      var y = arr[i + 1];
+      arr[i + 1] = arr[i + 2];
+      arr[i + 2] = -y;
+    }
+  }
+
+  function stepIndex(step, n) {
+    if (step === 'first') return 0;
+    if (isNum(step)) return Math.min(Math.max(Math.round(step), 0), n - 1);
+    return n - 1;
+  }
+
+  // One field over every variant: the first header's order, the union of the ranges.
+  function unionFields(heads) {
+    var list = [];
+    heads.forEach(function (h) {
+      (h.fields || []).forEach(function (f) {
+        var r = f.range || [0, 0], have = list.find(function (x) { return x.name === f.name; });
+        if (!have) list.push({ name: f.name, label: f.label || f.name, unit: f.unit || '', range: [r[0], r[1]] });
+        else have.range = [Math.min(have.range[0], r[0]), Math.max(have.range[1], r[1])];
+      });
+    });
+    return list;
+  }
+
+  // The scale of one field. Auto is the field's range over all steps, symmetric about 0 when it has both signs.
+  function colourScale(f, display) {
+    var sc = display.scale || {}, mode = sc.mode || 'auto', lo = f.range[0], hi = f.range[1], limit = false;
+    if (mode === 'fixed' && isNum(sc.min) && isNum(sc.max)) { lo = sc.min; hi = sc.max; }
+    else if (mode === 'limit' && isNum(sc.limit)) { lo = Math.min(0, lo); hi = sc.limit; limit = true; }
+    else if (lo < 0 && hi > 0) { hi = Math.max(-lo, hi); lo = -hi; }
+    var div = !limit && lo < 0 && hi > 0, list = div ? SIGNED : SEQUENTIAL, lut = new Float32Array(768);
+    for (var i = 0; i < 256; i++) lut.set(ramp(list, i / 255).map(toLinear), 3 * i);
+    return { lo: lo, hi: hi, span: hi - lo || 1, limit: limit, div: div, lut: lut };
+  }
+  function paintValue(sc, v, out, at) {
+    if (v !== v) return put(out, at, NAN_LIN, 0);
+    if (sc.limit && v > sc.hi) return put(out, at, OVER_LIN, 0);
+    var t = Math.min(Math.max((v - sc.lo) / sc.span, 0), 1);
+    put(out, at, sc.lut, 3 * Math.round(t * 255));
+  }
+  function gradient(div) {
+    var list = div ? SIGNED : SEQUENTIAL, parts = [];
+    for (var i = 0; i <= 10; i++) {
+      parts.push('rgb(' + ramp(list, i / 10).map(function (c) { return Math.round(c * 255); }).join(',') + ')');
+    }
+    return 'linear-gradient(to right,' + parts.join(',') + ')';
+  }
+
+  // The state of the simulation on show: the headers, the arrays the chunks fill in, and what is drawn.
+  function simState(view, display, heads, variants) {
+    var times = heads[0].times && heads[0].times.length ? heads[0].times : [0];
+    var n = times.length, S = {
+      view: view, display: display, times: times, n: n, unit: heads[0].time_unit || '', fields: unionFields(heads),
+      field: null, scale: null, scaleSig: 0, muted: null, index: stepIndex(display.step, n), tags: [], series: [],
+      labels: Array.isArray(display.labels) ? display.labels.slice(0, TAG_LIMIT) : [],
+      deformScale: display.deform && isNum(display.deform.scale) ? display.deform.scale : null, deformOn: false,
+      hasDisplacement: false, frameMs: 0, plotBox: 0
+    };
+    S.variants = heads.map(function (h, i) { return simVariant(variants[i], h, n); });
+    S.hasDisplacement = S.variants.some(function (V) { return V.head.objects.some(function (o) { return o.has_displacement; }); });
+    S.deformOn = S.deformScale != null && S.hasDisplacement;
+    var names = S.fields.map(function (f) { return f.name; });
+    S.field = names.indexOf(display.field) >= 0 ? display.field : (names[0] || null);
+    var span = times[n - 1] - times[0], unitMs = UNIT_MS[S.unit];
+    S.frameMs = n > 1 && span > 0 && unitMs ? span / (n - 1) * unitMs : 0;
+    heads.forEach(function (h, i) {
+      (h.series || []).forEach(function (s) {
+        var prefix = heads.length > 1 && variants[i].label ? variants[i].label + ' · ' : '';
+        S.series.push({ name: prefix + s.name, x: s.x, y: s.y, xLabel: axisLabel(s.x_label, s.x_unit),
+          yLabel: axisLabel(s.y_label, s.y_unit) });
+      });
+    });
+    return S;
+  }
+
+  // The arrays one variant's chunks fill in. `need` counts numbers; `step` says which step an array belongs to.
+  function simVariant(v, head, n) {
+    var V = { label: v.label || '', args: v.args, head: head, next: head.next_page, arr: {}, geom: [], poses: [],
+      steps: [], bodyOf: {}, group: null, offset: 0, raw: null };
+    for (var s = 0; s < n; s++) V.steps.push([]);
+    function add(key, Ctor, length, kind, step) {
+      var a = { data: new Ctor(length), need: length, got: 0, up: false };
+      V.arr[key] = a;
+      if (kind === 'geom') V.geom.push(a);
+      else if (kind === 'pose') V.poses.push(a);
+      else if (step < n) V.steps[step].push(a);
+    }
+    head.objects.forEach(function (o, i) {
+      add('p' + i, Float32Array, o.vertex_count * 3, 'geom');
+      if (o.triangle_count) add('t' + i, Uint32Array, o.triangle_count * 3, 'geom');
+      if (o.strip_count) add('s' + i, Uint32Array, o.strip_count + 1, 'geom');
+      for (var s = 0; s < n && o.has_displacement; s++) add('d' + i + ':' + s, Float32Array, o.vertex_count * 3, 'step', s);
+      (o.fields || []).forEach(function (f) {
+        for (var s = 0; s < n; s++) add('v' + i + ':' + f + ':' + s, Float32Array, o.vertex_count, 'step', s);
+      });
+    });
+    head.bodies.forEach(function (b, j) {
+      add('b' + j, Float32Array, 7 * n, 'pose');
+      if (b.shape && b.shape.type === 'mesh') V.bodyOf[b.shape.object] = j;
+    });
+    head.particles.forEach(function (p, j) {
+      for (var s = 0; s < n; s++) add('q' + j + ':' + s, Float32Array, p.count * 3, 'step', s);
+    });
+    V.objects = head.objects.map(function (o) {
+      return { head: o, built: false, node: null, material: null, rest: null, shown: null, colours: null, colourKey: '' };
+    });
+    V.bodies = head.bodies.map(function (b, j) { return { head: b, arr: V.arr['b' + j], group: null, material: null }; });
+    V.particles = head.particles.map(function (p) { return { head: p, points: null, material: null }; });
+    return V;
+  }
+
+  // The array a chunk fills in, by the same keys simVariant made.
+  function simKey(c) {
+    switch (c.what) {
+      case 'positions': return 'p' + c.object;
+      case 'triangles': return 't' + c.object;
+      case 'strips': return 's' + c.object;
+      case 'displacement': return 'd' + c.object + ':' + c.step;
+      case 'values': return 'v' + c.object + ':' + c.field + ':' + c.step;
+      case 'poses': return 'b' + c.body;
+      case 'particles': return 'q' + c.set + ':' + c.step;
+    }
+    return '';
+  }
+  function simChunks(V, chunks) {
+    chunks.forEach(function (c) {
+      var a = V.arr[simKey(c)], data = c.data || [], start = c.start || 0;
+      if (!a || start < 0 || start + data.length > a.need) return;
+      a.data.set(data, start);
+      a.got += data.length;
+    });
+  }
+
+  // Geometry is all there: the arrays of one step, every pose, or the whole result.
+  function geomReady(V, i) {
+    return ['p', 't', 's'].every(function (c) { var a = V.arr[c + i]; return !a || isDone(a); });
+  }
+  function simReady(S, n) {
+    return S.variants.every(function (V) {
+      return V.geom.every(isDone) && V.poses.every(isDone) && V.steps[n].every(isDone);
+    });
+  }
+  function simProgress(S) {
+    if (!S.variants.every(function (V) { return V.geom.every(isDone); })) return 'Loading mesh';
+    var done = 0;
+    for (var s = 0; s < S.n; s++) if (simReady(S, s)) done++;
+    return done < S.n ? 'Loading steps ' + done + '/' + S.n : '';
+  }
+
+  function shapeGeometry(s) {
+    switch (s.type) {
+      case 'box': return new T.BoxGeometry(s.size[0], s.size[2], s.size[1]);
+      case 'sphere': return new T.SphereGeometry(s.radius, 24, 16);
+      case 'capsule': return new T.CapsuleGeometry(s.radius, s.length, 6, 16);
+      case 'cylinder': return new T.CylinderGeometry(s.radius, s.radius, s.length, 32);
+    }
+    return null;
+  }
+
+  // Line objects: `strips` holds each polyline's first vertex, then the vertex count. Draw each polyline's segments.
+  function lineIndex(strips) {
+    var out = [];
+    for (var p = 0; p + 1 < strips.length; p++) {
+      for (var j = strips[p]; j + 1 < strips[p + 1]; j++) out.push(j, j + 1);
+    }
+    return Uint32Array.from(out);
+  }
+
+  function addTag(cls, text, point) {
+    var tag = el('div', cls, text);
+    $('tags').append(tag);
+    $('tags').hidden = false;
+    load.sim.tags.push({ el: tag, point: point });
+  }
+
+  // Once per object, when its geometry has arrived. Colours and positions follow in simDraw.
+  function simBuildObject(S, V, o, i) {
+    o.built = true;
+    var h = o.head, role = h.role, body = V.bodyOf[i], lines = !h.triangle_count && h.strip_count > 0;
+    if (role === 'body' && body === undefined) return;
+    if (!h.triangle_count && !lines) return;
+    var rest = V.arr['p' + i].data, shown = new Float32Array(rest.length);
+    toYUp(rest);
+    shown.set(rest);
+    var geom = new T.BufferGeometry();
+    geom.setAttribute('position', new T.BufferAttribute(shown, 3));
+    geom.setIndex(new T.BufferAttribute(h.triangle_count ? V.arr['t' + i].data : lineIndex(V.arr['s' + i].data), 1));
+    var flowPart = S.view === 'flow' && role === 'part', mat;
+    if (role === 'body') mat = new T.MeshStandardMaterial({ color: rgb('var(--accent-fill)'), roughness: 0.5, metalness: 0.05, side: T.DoubleSide });
+    else if (role === 'context') {
+      mat = lines ? new T.LineBasicMaterial({ color: rgb('var(--muted)'), transparent: true, opacity: 0.18, depthWrite: false })
+        : new T.MeshBasicMaterial({ color: rgb('var(--muted)'), transparent: true, opacity: 0.18, depthWrite: false, side: T.DoubleSide });
+    } else if (lines) mat = new T.LineBasicMaterial({ vertexColors: true });
+    else mat = new T.MeshStandardMaterial({ vertexColors: true, side: T.DoubleSide, roughness: 0.48, metalness: 0.08,
+      transparent: flowPart, opacity: flowPart ? 0.25 : 1, depthWrite: !flowPart });
+    var node = lines ? new T.LineSegments(geom, mat) : new T.Mesh(geom, mat);
+    node.frustumCulled = false;
+    (body !== undefined ? V.bodies[body].group : V.group).add(node);
+    o.node = node;
+    o.material = mat;
+    o.rest = rest;
+    o.shown = shown;
+    if (role !== 'context' && role !== 'body') {
+      o.colours = new Float32Array(rest.length);
+      for (var k = 0; k < o.colours.length / 3; k++) put(o.colours, 3 * k, S.muted, 0);
+      geom.setAttribute('color', new T.BufferAttribute(o.colours, 3));
+    }
+  }
+
+  function colourise(S, V, o, i, n) {
+    var field = S.field, key = field ? field + '|' + n + '|' + S.scaleSig : '';
+    if (o.colourKey === key) return;
+    o.colourKey = key;
+    var vals = field && V.arr['v' + i + ':' + field + ':' + n], out = o.colours;
+    for (var k = 0; k < out.length / 3; k++) {
+      if (vals && S.scale) paintValue(S.scale, vals.data[k], out, 3 * k);
+      else put(out, 3 * k, S.muted, 0);
+    }
+    o.node.geometry.attributes.color.needsUpdate = true;
+  }
+
+  // Shows the current step, once all of its arrays are there. Deformation and colours both follow.
+  function simDraw() {
+    var S = load && load.sim;
+    if (!S || !scene || !S.variants.every(function (V) { return V.group; }) || !simReady(S, S.index)) return;
+    var n = S.index, k = S.deformOn && S.deformScale != null ? S.deformScale : 0;
+    S.variants.forEach(function (V) {
+      V.objects.forEach(function (o, i) {
+        if (!o.node) return;
+        var d = V.arr['d' + i + ':' + n], rest = o.rest, shown = o.shown;
+        if (k && d && isDone(d)) {
+          if (!d.up) { toYUp(d.data); d.up = true; }
+          for (var j = 0; j < shown.length; j++) shown[j] = rest[j] + k * d.data[j];
+        } else shown.set(rest);
+        o.node.geometry.attributes.position.needsUpdate = true;
+        if (o.node.isMesh) o.node.geometry.computeVertexNormals();
+        if (o.colours) colourise(S, V, o, i, n);
+      });
+      V.bodies.forEach(function (b) {
+        var p = b.arr.data, q = 7 * n;
+        // Pose: x, y, z, qw, qx, qy, qz. The quaternion takes the same Z-up to Y-up change as the positions.
+        b.group.position.set(p[q], p[q + 2], -p[q + 1]);
+        b.group.quaternion.set(p[q + 4], p[q + 6], -p[q + 5], p[q + 3]);
+        b.group.visible = true;
+      });
+      V.particles.forEach(function (pset, j) {
+        var a = V.arr['q' + j + ':' + n];
+        if (!a) return;
+        if (!a.up) { toYUp(a.data); a.up = true; }
+        pset.points.geometry.setAttribute('position', new T.BufferAttribute(a.data, 3));
+        pset.points.visible = true;
+      });
+    });
+    invalidate();
+  }
+
+  // Called after every page: builds what has arrived, then draws the current step if it is complete.
+  function simSync() {
+    var S = load && load.sim;
+    if (!S || !scene) return;
+    S.variants.forEach(function (V) {
+      V.objects.forEach(function (o, i) { if (!o.built && geomReady(V, i)) simBuildObject(S, V, o, i); });
+    });
+    simDraw();
+    progress(simProgress(S));
+  }
+
+  function simScale(S) {
+    var f = S.fields.find(function (x) { return x.name === S.field; }), sc = f ? colourScale(f, S.display) : null;
+    var unit = f && f.unit ? ' ' + f.unit : '';
+    S.scale = sc;
+    S.scaleSig++;
+    $('fieldPick').value = S.field || '';
+    $('scaleName').textContent = f ? f.label : '';
+    $('scaleMin').textContent = sc ? fmt(sc.lo) + unit : '';
+    $('scaleMax').textContent = sc ? (sc.limit ? 'limit ' : '') + fmt(sc.hi) + unit : '';
+    $('bar').hidden = !sc;
+    if (sc) $('bar').style.background = gradient(sc.div);
+    $('barLimit').hidden = $('overKey').hidden = !(sc && sc.limit);
+    $('overText').textContent = sc && sc.limit ? 'Over ' + fmt(sc.hi) + unit : '';
+  }
+
+  function simScaleSection(S) {
+    var show = S.deformScale != null && S.hasDisplacement, deform = $('deform'), pick = $('fieldPick');
+    pick.replaceChildren();
+    S.fields.forEach(function (f) {
+      var o = el('option', '', f.label);
+      o.value = f.name;
+      pick.append(o);
+    });
+    pick.hidden = S.fields.length < 2;
+    deform.hidden = $('deformScale').hidden = !show;
+    deform.setAttribute('aria-pressed', S.deformOn);
+    $('deformScale').textContent = show ? '×' + fmt(S.deformScale) : '';
+    $('scale').hidden = !S.fields.length && !show;
+    simScale(S);
+  }
+
+  function ticks(lo, hi) {
+    if (lo === hi) { lo -= 1; hi += 1; }
+    var raw = (hi - lo) / 4, p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p;
+    var step = (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * p, out = [];
+    for (var i = Math.floor(lo / step); i <= Math.ceil(hi / step); i++) out.push(Number((i * step).toPrecision(12)));
+    return { lo: out[0], hi: out[out.length - 1], ticks: out };
+  }
+
+  function svgText(x, y, text, anchor) {
+    var t = svg('text', { x: x, y: y, 'text-anchor': anchor });
+    t.textContent = text;
+    return t;
+  }
+
+  // The series as an SVG line chart. It is drawn at the card's width, so it needs no chart library and no WebGL.
+  function drawPlot(S) {
+    var box = ui.plot, cs = getComputedStyle(box), h = 260, pad = { l: 58, r: 14, t: 12, b: 44 };
+    box.replaceChildren();
+    S.plotBox = box.clientWidth;
+    if (!S.series.length) return;
+    var w = Math.max(200, box.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight));
+    var xs = [], ys = [];
+    S.series.forEach(function (s) {
+      s.x.forEach(function (x, k) { if (isNum(x) && isNum(s.y[k])) { xs.push(x); ys.push(s.y[k]); } });
+    });
+    if (!xs.length) { box.append(el('p', 'footnote', 'No values to plot.')); return; }
+    var X = ticks(xs.reduce(function (a, b) { return Math.min(a, b); }), xs.reduce(function (a, b) { return Math.max(a, b); })),
+      Y = ticks(ys.reduce(function (a, b) { return Math.min(a, b); }), ys.reduce(function (a, b) { return Math.max(a, b); }));
+    var sx = function (x) { return pad.l + (x - X.lo) / (X.hi - X.lo) * (w - pad.l - pad.r); };
+    var sy = function (y) { return h - pad.b - (y - Y.lo) / (Y.hi - Y.lo) * (h - pad.t - pad.b); };
+    var node = svg('svg', { viewBox: '0 0 ' + w + ' ' + h, role: 'img',
+      'aria-label': 'Plot: ' + S.series.map(function (s) { return s.name; }).join(', ') });
+    X.ticks.forEach(function (t) {
+      node.append(svg('line', { x1: sx(t), x2: sx(t), y1: pad.t, y2: h - pad.b, class: 'grid' }),
+        svgText(sx(t), h - pad.b + 16, fmt(t), 'middle'));
+    });
+    Y.ticks.forEach(function (t) {
+      node.append(svg('line', { x1: pad.l, x2: w - pad.r, y1: sy(t), y2: sy(t), class: 'grid' }),
+        svgText(pad.l - 8, sy(t) + 4, fmt(t), 'end'));
+    });
+    node.append(svg('line', { x1: pad.l, x2: w - pad.r, y1: h - pad.b, y2: h - pad.b, class: 'axis' }),
+      svg('line', { x1: pad.l, x2: pad.l, y1: pad.t, y2: h - pad.b, class: 'axis' }),
+      svgText((pad.l + w - pad.r) / 2, h - 6, S.series[0].xLabel, 'middle'));
+    var mid = (pad.t + h - pad.b) / 2, yLabel = svgText(14, mid, S.series[0].yLabel, 'middle');
+    yLabel.setAttribute('transform', 'rotate(-90 14 ' + mid + ')');
+    node.append(yLabel);
+    S.series.forEach(function (s, j) {
+      var d = '', pen = false;
+      s.x.forEach(function (x, k) {
+        var y = s.y[k];
+        if (!isNum(x) || !isNum(y)) { pen = false; return; }
+        d += (pen ? 'L' : 'M') + sx(x).toFixed(1) + ' ' + sy(y).toFixed(1);
+        pen = true;
+      });
+      node.append(svg('path', { d: d, class: 'series', style: 'stroke:var(' + SERIES_COLOURS[j % 5] + ')' }));
+    });
+    if (S.series.length > 1) {
+      var keys = el('div', 'row plot-keys');
+      S.series.forEach(function (s, j) {
+        var key = el('span', '', s.name);
+        key.style.setProperty('--sw', 'var(' + SERIES_COLOURS[j % 5] + ')');
+        keys.append(key);
+      });
+      box.append(keys);
+    }
+    var marker = svg('g', {}), readout = el('p', 'readout');
+    node.append(marker);
+    box.append(node, readout);
+    node.addEventListener('pointermove', function (e) {
+      var r = node.getBoundingClientRect(), mx = (e.clientX - r.left) * w / r.width, my = (e.clientY - r.top) * h / r.height;
+      var best = null;
+      S.series.forEach(function (s, j) {
+        s.x.forEach(function (x, k) {
+          var y = s.y[k];
+          if (!isNum(x) || !isNum(y)) return;
+          var dx = sx(x) - mx, dy = sy(y) - my, d2 = dx * dx + dy * dy;
+          if (!best || d2 < best.d2) best = { d2: d2, s: s, j: j, x: x, y: y };
+        });
+      });
+      if (!best) return;
+      marker.replaceChildren(svg('circle', { cx: sx(best.x), cy: sy(best.y), r: 4.5, class: 'marker',
+        style: 'fill:var(' + SERIES_COLOURS[best.j % 5] + ')' }));
+      readout.textContent = best.s.name + ': ' + best.s.yLabel + ' ' + fmt(best.y) + ', ' + best.s.xLabel + ' ' + fmt(best.x);
+    });
+    node.addEventListener('pointerleave', function () {
+      marker.replaceChildren();
+      readout.textContent = '';
+    });
+  }
+
+  function simSummary(sc, view, notes) {
+    var s = sc.summary || {}, verdict = VERDICT[s.verdict] || [];
+    heading(VIEW_ICON[view], sc.title || 'Simulation', words(view));
+    status(verdict[0] || '', verdict[1], verdict[2]);
+    ui.summary.replaceChildren();
+    if (s.reason) ui.summary.append(el('p', 'reason ' + (verdict[1] || ''), s.reason));
+    var entries = {};
+    ['question', 'decision', 'assumptions'].forEach(function (k) { if (s[k]) entries[k] = s[k]; });
+    if (Object.keys(entries).length) ui.summary.append(facts(entries));
+    notes.forEach(function (note) { ui.summary.append(el('p', 'footnote', note)); });
+    ui.summary.hidden = !ui.summary.childElementCount;
+  }
+
+  // Scene and tags, after the renderer is up. The variants sit side by side along X, with a gap of a quarter
+  // of the widest one.
+  function simBuild(ld) {
+    var S = ld.sim;
+    S.muted = linear(rgb('var(--muted)'));
+    ui.full.hidden = !canExpand;
+    ui.viewWrap.hidden = false;
+    $('wire').hidden = true;
+    renderer.shadowMap.enabled = sun.castShadow = false;
+    sun.position.set(-3, 5, 3);
+    sun.target.position.set(0, 0, 0);
+    selectAngle(ld.angle);
+    ld.box = new T.Box3();
+    S.variants.forEach(function (V) {
+      var b = V.head.bbox, a = b.min, z = b.max;
+      V.raw = new T.Box3(new T.Vector3(a[0], a[2], -z[1]), new T.Vector3(z[0], z[2], -a[1]));
+    });
+    var widest = S.variants.reduce(function (m, V) { return Math.max(m, V.raw.max.x - V.raw.min.x); }, 0);
+    var cursor = 0;
+    S.variants.forEach(function (V) {
+      V.offset = S.variants.length > 1 ? cursor - V.raw.min.x : 0;
+      cursor += V.raw.max.x - V.raw.min.x + 0.25 * widest;
+      V.group = new T.Group();
+      V.group.position.x = V.offset;
+      content.add(V.group);
+      ld.box.union(V.raw.clone().translate(new T.Vector3(V.offset, 0, 0)));
+      V.bodies.forEach(function (b) {
+        b.group = new T.Group();
+        b.group.visible = false;
+        b.material = new T.MeshStandardMaterial({ color: rgb('var(--accent-fill)'), roughness: 0.5, metalness: 0.05 });
+        V.group.add(b.group);
+        var geo = shapeGeometry(b.head.shape);
+        if (geo) {
+          var mesh = new T.Mesh(geo, b.material);
+          mesh.frustumCulled = false;
+          b.group.add(mesh);
+        }
+      });
+      V.particles.forEach(function (p) {
+        p.material = new T.PointsMaterial({ color: rgb('var(--teal)'), size: Math.max(2 * p.head.radius, 1e-6), sizeAttenuation: true });
+        p.points = new T.Points(new T.BufferGeometry(), p.material);
+        p.points.frustumCulled = false;
+        p.points.visible = false;
+        V.group.add(p.points);
+      });
+    });
+    var v0 = S.variants[0];
+    S.labels.forEach(function (l) {
+      var at = Array.isArray(l.at) ? l.at : [0, 0, 0];
+      if (l.text) addTag('sim-tag', String(l.text), new T.Vector3(at[0] + v0.offset, at[2], -at[1]));
+    });
+    if (S.variants.length > 1) S.variants.forEach(function (V) {
+      if (!V.label) return;
+      var c = V.raw.getCenter(new T.Vector3());
+      addTag('sim-tag variant', V.label, new T.Vector3(c.x + V.offset, V.raw.max.y, c.z));
+    });
+    setGround(groundSpecFor(null, ld.box));
+    ui.slider.max = String(S.n - 1);
+    ui.slider.value = String(S.index);
+    ui.controls.hidden = S.n < 2;
+    $('solo').hidden = $('legend').hidden = $('zLabel').hidden = true;
+    simStepChanged();
+    resize();
+    if (S.display.animate && S.n > 1) $('play').click();
+  }
+
+  // The tags sit over their points, and hide behind the camera.
+  function drawTags() {
+    var S = load.sim, w = ui.view.clientWidth, h = ui.view.clientHeight;
+    S.tags.forEach(function (t) {
+      var behind = t.point.clone().applyMatrix4(camera.matrixWorldInverse).z >= -camera.near;
+      var p = t.point.clone().project(camera), show = !behind && Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1;
+      t.el.hidden = !show;
+      if (show) {
+        t.el.style.left = (p.x + 1) / 2 * w + 'px';
+        t.el.style.top = (1 - p.y) / 2 * h + 'px';
+      }
+    });
+  }
+
+  function simRecolor() {
+    var S = load.sim;
+    if (!S.variants.every(function (V) { return V.group; })) return;
+    S.muted = linear(rgb('var(--muted)'));
+    S.variants.forEach(function (V) {
+      V.objects.forEach(function (o) {
+        o.colourKey = '';
+        if (o.node && o.head.role === 'context') o.material.color.set(rgb('var(--muted)'));
+        if (o.node && o.head.role === 'body') o.material.color.set(rgb('var(--accent-fill)'));
+      });
+      V.bodies.forEach(function (b) { b.material.color.set(rgb('var(--accent-fill)')); });
+      V.particles.forEach(function (p) { p.material.color.set(rgb('var(--teal)')); });
+    });
+    simDraw();
+  }
+
+  function simStepChanged() {
+    var S = load.sim, n = S.index = currentLayer(), last = S.n - 1;
+    ui.layerLabel.textContent = 't = ' + fmt(S.times[n]) + (S.unit ? ' ' + S.unit : '') + ' (' + (n + 1) + '/' + S.n + ')';
+    ui.slider.style.setProperty('--fill', (last ? n / last * 100 : 100) + '%');
+    ui.prev.disabled = n === 0;
+    ui.next.disabled = n === last;
+    $('play').disabled = ui.slider.disabled = last === 0;
+    simDraw();
+  }
+
+  // Playback follows the time scale when it can: 60 frames a second at most, skipping steps when they are closer.
+  function playTick() {
+    var S = load && load.sim;
+    if (!S || !(S.frameMs > 0)) return { every: 120, by: 1 };
+    var ms = 1000 / 60;
+    if (S.frameMs >= ms) return { every: S.frameMs, by: 1 };
+    return { every: ms, by: Math.max(1, Math.round(ms / S.frameMs)) };
+  }
+
+  async function simLoadPages(ld) {
+    var S = ld.sim;
+    for (var V of S.variants) {
+      var page = V.next, seen = new Set();
+      while (typeof page === 'number' && !seen.has(page)) {
+        seen.add(page);
+        var res = await getPage(ld, Object.assign({}, V.args, { page: page }));
+        if (ld !== load) return;
+        if (!res || res.isError || !res.structuredContent) throw new Error(textOf(res));
+        simChunks(V, res.structuredContent.chunks || []);
+        page = res.structuredContent.next_page;
+        simSync();
+      }
+    }
+    simSync();
+    if (!S.variants.every(function (V) { return Object.values(V.arr).every(isDone); })) {
+      throw new Error('The result is incomplete.');
+    }
+    progress('');
+  }
+
+  async function showSimulation(p) {
+    var sc = p.structuredContent, variants = (sc.viewer.variants || []).slice(0, 4);
+    var display = sc.display || {}, view = VIEWS.indexOf(sc.view) >= 0 ? sc.view : 'field';
+    var ld = load = { viewer: sc.viewer, direct: false, triangles: 0, angle: angles[display.camera] ? display.camera : 'iso',
+      box: null, userMoved: false, sim: null };
+    if (!variants.length) { showError('No simulation to show.'); return; }
+    // The headers first: the summary, the scale and the plot need no WebGL.
+    var heads = [];
+    try {
+      for (var i = 0; i < variants.length; i++) {
+        var res = await getPage(ld, Object.assign({}, variants[i].args, { page: 0 }));
+        if (ld !== load) return;
+        if (!res || res.isError || !res.structuredContent) throw new Error(textOf(res));
+        heads.push(res.structuredContent);
+      }
+    } catch (err) {
+      if (ld === load) showError(err, function () { showResult(p); });
+      return;
+    }
+    ld.sim = simState(view, display, heads, variants);
+    var notes = [];
+    heads.forEach(function (h) { (h.notes || []).forEach(function (n) { if (notes.indexOf(n) < 0) notes.push(n); }); });
+    simSummary(sc, view, notes);
+    simScaleSection(ld.sim);
+    ui.plot.hidden = !ld.sim.series.length;
+    if (ld.sim.series.length) drawPlot(ld.sim);
+    progress('');
+    var has3d = heads.some(function (h) { return h.objects.length || h.bodies.length || h.particles.length; });
+    if (!has3d) return;
+    progress('Preparing 3D preview…');
+    try {
+      await loadRenderer();
+      if (ld !== load) return;
+      ensureScene();
+    } catch (err) {
+      if (ld === load) {
+        progress('');
+        showError(err, function () { showResult(p); });
+      }
+      return;
+    }
+    try {
+      simBuild(ld);
+      await simLoadPages(ld);
+    } catch (err) {
+      if (ld !== load) return;
+      ui.viewWrap.hidden = ui.controls.hidden = true;
+      pause();
+      showError(err, function () { showResult(p); });
+    }
+  }
+
+  $('fieldPick').onchange = function () {
+    var S = load && load.sim;
+    if (!S) return;
+    S.field = this.value;
+    simScale(S);
+    simDraw();
+  };
+  $('deform').onclick = function () {
+    var S = load && load.sim;
+    if (!S) return;
+    toggle(this);
+    S.deformOn = pressed(this);
+    simDraw();
+  };
+  if (window.ResizeObserver) {
+    new ResizeObserver(function () {
+      var S = load && load.sim;
+      if (S && !ui.plot.hidden && ui.plot.clientWidth !== S.plotBox) drawPlot(S);
+    }).observe(ui.plot);
+  }
+
   // ---------- result handling ----------
   async function showResult(p) {
     var gen = ++loadGen;
@@ -1673,8 +2359,12 @@ body.full .stage{flex:1;height:auto}
     progress('');
     status('');
     $('warnings').replaceChildren();
+    $('tags').replaceChildren();
+    $('tags').hidden = true;
+    // Gcode and models use the path controls; a simulation hides them and uses its own.
+    $('legend').hidden = $('solo').hidden = $('zLabel').hidden = false;
     for (var item of [document.querySelector('header'), ui.summary, ui.checks, ui.full, ui.viewWrap,
-                      ui.controls, ui.queue, $('noPaths'), $('warnings'), $('cards')]) item.hidden = true;
+                      ui.controls, ui.queue, $('noPaths'), $('warnings'), $('cards'), $('scale'), ui.plot]) item.hidden = true;
     if (p.isError) {
       heading('alert', 'Could not complete the request', 'Physical tools');
       showError(textOf(p));
@@ -1685,6 +2375,7 @@ body.full .stage{flex:1;height:auto}
     if (viewer.kind === 'queue') return showQueue(sc);
     if (viewer.kind === 'printer') return showDevices(sc);
     if (viewer.kind === 'filament') return showFilament(sc);
+    if (viewer.kind === 'simulation' && viewer.data_tool) return showSimulation(p);
     if (!['model', 'gcode'].includes(viewer.kind) || !viewer.data_tool) {
       showError('No preview is available for this result.');
       return;

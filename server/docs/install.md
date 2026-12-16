@@ -16,6 +16,19 @@ e. Installs `~/.claude/hooks/physical-ask-print.sh` and adds it to `~/.claude/se
    It backs the file up to `settings.json.bak-<date>` first and replaces it atomically.
 f. Prints the registration command (it does not run it). g. Checks `/health` if the service is running.
 
+## Simulation engines
+
+Simulation engines are not installed by `deploy/install.sh`. They install on demand, into the store under the data
+directory (`<data_dir>/sims`, by default `~/.local/share/physical-tools/sims`, set with `[sims] dir`). Install one with:
+
+    physical-server sim list                  # what is available and what is installed
+    physical-server sim install calculix      # asks first; --yes skips the question
+
+An agent can install one too, with `install_simulator`. A run on an engine that is not installed fails and names that
+call. Nothing is downloaded by a run. The store is one per user, so every agent and the CLI share the installs. A
+package cache of downloads sits beside the installs; `physical-server sim gc` empties it, and
+`physical-server doctor` reports the store's size. See [../../docs/simulation.md](../../docs/simulation.md).
+
 ## Describe your printer
 
 Create `~/.config/physical-tools/printer.env` before the first install (or edit `server.toml` by hand afterwards):

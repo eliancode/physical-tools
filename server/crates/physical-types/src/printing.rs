@@ -73,6 +73,10 @@ pub struct PrintSummary {
     /// Every other slicer setting that matters, as name → value.
     #[serde(default)]
     pub settings: BTreeMap<String, String>,
+    /// Width, depth and height of what the G-code prints, from its extruding moves. `None` in requests filed before
+    /// it was recorded.
+    #[serde(default)]
+    pub size_mm: Option<[f32; 3]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

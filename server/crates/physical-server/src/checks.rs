@@ -200,6 +200,83 @@ fn roots(config: &Config) -> Check {
     }
 }
 
+/// The simulation store: its directory and free disk, then one line per installed simulator with its status.
+/// Outdated and broken simulators are warnings: runs of an outdated one still work, a broken one must be reinstalled.
+pub fn sims(config: &Config) -> Vec<Check> {
+    let dir = config.sims_dir();
+    if let Err(e) = data_dir_writable(&dir) {
+        return vec![Check::new(Level::Fail, "sims", format!("store: {e}"))];
+    }
+    let free = physical_api::disk_free_bytes(&dir)
+        .map(|b| format!(", {:.1} GiB free", b as f64 / (1024.0 * 1024.0 * 1024.0)))
+        .unwrap_or_default();
+    let store = physical_sims::Store::new(dir.clone());
+    let usage = physical_sims::disk_usage(&store);
+    let mut out = vec![Check::new(
+        Level::Ok,
+        "sims",
+        format!(
+            "store {}: {:.1} GB on disk (envs + cache, shared files counted once){free}",
+            dir.display(),
+            usage.total_unique_bytes as f64 / (1024.0 * 1024.0 * 1024.0)
+        ),
+    )];
+    let catalog = match physical_sims::Catalog::builtin() {
+        Ok(c) => c,
+        Err(e) => {
+            out.push(Check::new(Level::Fail, "sim", e.to_string()));
+            return out;
+        }
+    };
+    let mut installed = 0;
+    for entry in catalog.all() {
+        let id = &entry.id;
+        let check = match physical_sims::status(&store, entry).status {
+            physical_sims::Status::NotInstalled => continue,
+            physical_sims::Status::Installing { .. } => {
+                Check::new(Level::Ok, "sim", format!("{id}: being installed"))
+            }
+            physical_sims::Status::Installed { version, .. } => {
+                installed += 1;
+                Check::new(Level::Ok, "sim", format!("{id} {version}: installed"))
+            }
+            physical_sims::Status::Outdated {
+                installed_version,
+                catalog_version,
+            } => {
+                installed += 1;
+                Check::new(
+                    Level::Warn,
+                    "sim",
+                    format!(
+                        "{id}: outdated (installed {installed_version}, catalog pins {catalog_version}); runs still work. \
+                         Reinstall: physical-server sim install {id} --force"
+                    ),
+                )
+            }
+            physical_sims::Status::Broken { reason } => {
+                installed += 1;
+                Check::new(
+                    Level::Warn,
+                    "sim",
+                    format!(
+                        "{id}: broken ({reason}). Reinstall: physical-server sim install {id} --force"
+                    ),
+                )
+            }
+        };
+        out.push(check);
+    }
+    if installed == 0 {
+        out.push(Check::new(
+            Level::Ok,
+            "sim",
+            "no simulator installed (physical-server sim list)",
+        ));
+    }
+    out
+}
+
 /// One-line warnings for `GET /health`, computed once at startup (health must stay quick).
 pub fn health_warnings(config: &Config) -> Vec<String> {
     tools(config)

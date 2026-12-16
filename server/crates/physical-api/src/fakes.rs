@@ -292,6 +292,7 @@ impl FakePrinting {
                 bed_c: 60.0,
                 preset_family: "fake".into(),
                 settings: BTreeMap::new(),
+                size_mm: None,
             },
             spool_id: None,
             state: PrintRequestState::AwaitingReview,

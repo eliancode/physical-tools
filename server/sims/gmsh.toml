@@ -1,0 +1,33 @@
+id = "gmsh"
+name = "Gmsh"
+version = "4.15.2"
+summary = "Mesh generator: geometry from .geo files or Python, writes .msh meshes for solvers."
+domains = ["meshing"]
+homepage = "https://gmsh.info"
+license = "GPL-2.0-or-later"
+gpu = "none"
+approx_size_mb = 3450
+platforms = ["linux-64"]
+channels = ["conda-forge"]
+specs = ["gmsh ==4.15.2", "python-gmsh ==4.15.2", "python 3.12.*"]
+programs = ["gmsh", "python"]
+system_programs = ["gmsh"]
+
+[results]
+formats = ["vtk", "vtu"]
+how = 'Export the mesh with gmsh -3 part.geo -format vtk -o part.vtk to view it; solvers take .msh or .inp.'
+
+[check]
+program = "gmsh"
+args = ["--version"]
+expect = "4.15"
+
+[usage]
+notes = """
+Input: a geometry file part.geo (Gmsh script language) or a Python script that uses the gmsh module.
+Run: run_simulation with program "gmsh", args ["part.geo", "-3", "-o", "part.msh"], cwd = the folder.
+Use "-3" for a 3D mesh and "-2" for a 2D one; without either, Gmsh only builds the geometry.
+Writes: the .msh file given to -o. Solvers read it: fenicsx and sfepy through meshio or gmshio.
+Pitfall: "-o" must come with the output name; otherwise the mesh is not saved.
+Pitfall: for meshes that some readers need as msh2, add args ["-format", "msh2"] before -o.
+"""

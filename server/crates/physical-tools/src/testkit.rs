@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use physical_device::{DeviceLookup, PrinterDevice, StartOptions};
 use physical_printing::{NewPrintRequest, PrintError, PrintService};
+use physical_sims::{Catalog, Receipt, RunManager, Store};
 use physical_store::{BlobStore, StoreError};
 use physical_types::api::v1::{AddSpool, QueueView};
 use physical_types::device::{DeviceInfo, DeviceKind, DeviceStatus, PrinterProfile, PrinterState};
@@ -246,6 +247,7 @@ impl PrintService for FakePrintService {
                 bed_c: 60.0,
                 preset_family: new.preset_family,
                 settings: new.settings,
+                size_mm: Some([80.0, 80.0, 24.0]),
             },
             spool_id: new.spool_id,
             state: PrintRequestState::AwaitingReview,
@@ -564,6 +566,8 @@ fn fake_cad(script: &Path, stl: &Path) -> crate::tools::CadConfig {
 
 pub struct Fixture {
     pub dir: tempfile::TempDir,
+    /// The simulation store (in the fixture's temp dir), with `fake` installed and `ghost` not.
+    pub sims: crate::tools::SimsDeps,
     pub workspace: PathBuf,
     pub blobs: Arc<MemoryBlobs>,
     pub printing: Arc<FakePrintService>,
@@ -581,7 +585,21 @@ impl Fixture {
         std::fs::write(workspace.join("part.gcode"), b"G28\nG1 X1 Y1 E1\nM104 S0\n").unwrap();
         std::fs::write(workspace.join("part.py"), b"result = None\n").unwrap();
         let blobs = Arc::new(MemoryBlobs::default());
+        let store = Store::new(dir.path().join("sims"));
+        store.ensure_dirs().unwrap();
+        install_fake_env(&store, "fake");
+        let (fake, ghost) = (sim_toml("fake"), sim_toml("ghost"));
+        let catalog =
+            Catalog::from_sources(&[("fake.toml", fake.as_str()), ("ghost.toml", ghost.as_str())])
+                .unwrap();
+        let runs = RunManager::new(store.clone(), catalog.clone(), 2);
         Self {
+            sims: crate::tools::SimsDeps {
+                store,
+                catalog,
+                runs,
+                installs: Default::default(),
+            },
             slicer: Arc::new(FakeSlicer::new(blobs.clone())),
             blobs,
             printing: Arc::default(),
@@ -603,6 +621,10 @@ impl Fixture {
         self.dir.path().join("observations.jsonl")
     }
 
+    pub fn print_log_file(&self) -> PathBuf {
+        self.dir.path().join("print-log.jsonl")
+    }
+
     pub fn deps(&self) -> crate::ToolDeps {
         crate::ToolDeps {
             blobs: self.blobs.clone(),
@@ -613,6 +635,10 @@ impl Fixture {
             callbacks: None,
             feedback_file: self.feedback_file(),
             world: std::sync::Arc::new(crate::WorldLog::new(self.observations_file())),
+            sims: self.sims.clone(),
+            print_log: Some(std::sync::Arc::new(crate::PrintLog::new(
+                self.print_log_file(),
+            ))),
         }
     }
 
@@ -640,6 +666,7 @@ impl Fixture {
                 bed_c: 60.0,
                 preset_family: "elegoo-cc2".into(),
                 settings: Default::default(),
+                size_mm: None,
             },
             spool_id: None,
             state,
@@ -751,6 +778,98 @@ pub fn sample_input(f: &Fixture, tool: &str) -> serde_json::Value {
             );
             json!({"kind": "model", "sha256": sha})
         }
+        "list_simulators" | "clean_simulator_cache" | "simulation_status" => json!({}),
+        "simulator_info" | "uninstall_simulator" => json!({"simulator": "fake"}),
+        // `wait_s` makes the call wait for the outcome, so the refusal is there when the call returns.
+        "install_simulator" => json!({"simulator": "fake", "wait_s": 30}),
+        "run_simulation" => json!({
+            "simulator": "fake",
+            "program": "work",
+            "args": ["-v"],
+            "cwd": f.workspace.display().to_string(),
+            "wait_s": 30,
+            "question": "Does the fake run?",
+            "decision": "If not, fix the fake.",
+            "assumptions": "Test only.",
+        }),
+        "cancel_simulation" => json!({"run_id": "run_missing"}),
+        "show_simulation" => json!({
+            "view": "field",
+            "title": "Fake result",
+            "results": [{"run_id": "run_missing", "path": at("result.vtu")}],
+            "verdict": "ok",
+            "reason": "Test only.",
+        }),
         other => panic!("no sample input for {other}"),
     }
+}
+
+// ---- simulators ----------------------------------------------------------------------------------------------
+
+/// A catalog entry for a fake simulator `id` that runs on linux-64. Its programs are the scripts of
+/// [`install_fake_env`].
+pub fn sim_toml(id: &str) -> String {
+    format!(
+        r#"
+id = "{id}"
+name = "Fake {id}"
+version = "1.0"
+summary = "A stand-in simulator for tests."
+domains = ["fea"]
+homepage = "https://example.invalid"
+license = "MIT"
+gpu = "none"
+approx_size_mb = 1
+platforms = ["linux-64"]
+channels = ["conda-forge"]
+specs = ["{id} ==1.0"]
+programs = ["work", "sleepy", "fail", "envprint"]
+
+[results]
+formats = ["vtu"]
+how = "Test only."
+
+[check]
+program = "work"
+args = ["-v"]
+expect = "1.0"
+
+[usage]
+notes = "Test only: run `work` in the folder you pass."
+"#
+    )
+}
+
+/// Makes `id` an installed simulator without any network: its environment's `bin/` holds the fake programs (shell
+/// scripts) and its receipt is written, so `physical-sims` sees it as installed.
+pub fn install_fake_env(store: &Store, id: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = store.env_dir(id).join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let scripts = [
+        (
+            "work",
+            "#!/bin/sh\necho 'out line'\necho 'err line' >&2\necho hi > created.txt\necho more >> input.txt\n",
+        ),
+        ("sleepy", "#!/bin/sh\nsleep 30\n"),
+        ("fail", "#!/bin/sh\necho boom >&2\nexit 3\n"),
+        ("envprint", "#!/bin/sh\nenv\n"),
+    ];
+    for (name, body) in scripts {
+        let path = bin.join(name);
+        std::fs::write(&path, body).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    Receipt {
+        id: id.into(),
+        catalog_version: "1.0".into(),
+        specs: vec![format!("{id} ==1.0")],
+        packages: vec![],
+        installed_at: "2026-12-08T10:00:00+00:00".into(),
+        check_output: "fake 1.0".into(),
+        size_bytes: 0,
+        exclusive_bytes: 0,
+    }
+    .write_atomic(&store.receipt_path(id))
+    .unwrap();
 }

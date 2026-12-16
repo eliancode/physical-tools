@@ -7,7 +7,7 @@ use super::{ToolDeps, failed, parse_input};
 use crate::queue::local_time;
 use crate::workspace::resolve_existing;
 use crate::world::{Observation, ObservationKind, ObservedBy, WorldLog};
-use crate::{Tool, ToolContext, ToolError};
+use crate::{OutcomeRecord, PrintLog, PrintLogEntry, Tool, ToolContext, ToolError};
 use async_trait::async_trait;
 use physical_types::PrintRequestId;
 use physical_types::permissions::Capability;
@@ -52,12 +52,14 @@ fn trimmed(field: &str, text: &str, max: usize) -> Result<String, ToolError> {
 
 pub struct RecordObservation {
     world: Arc<WorldLog>,
+    print_log: Option<Arc<PrintLog>>,
 }
 
 impl RecordObservation {
     pub(super) fn new(deps: &ToolDeps) -> Self {
         Self {
             world: deps.world.clone(),
+            print_log: deps.print_log.clone(),
         }
     }
 }
@@ -84,7 +86,8 @@ impl Tool for RecordObservation {
          where it is, a measured size, how the printer or a filament behaves, the workshop. Record it as soon as \
          you learn it, without asking the person; one call per fact. With `project` it belongs to that project; \
          without, to the whole machine (printers, filament, the room). The server already records each print \
-         that ends, so add what it cannot see: the result."
+         that ends, so add what it cannot see: the result. When the person says how a print turned out, record it with \
+         that print's `print_request_id`."
     }
 
     fn input_schema(&self) -> Value {
@@ -141,11 +144,28 @@ impl Tool for RecordObservation {
             .append(&obs)
             .await
             .map_err(|e| failed("Saving the observation", e))?;
+        // The observation is saved; a print log that cannot be written must not make the call look failed, or the
+        // agent records the same fact again.
+        let mut warning = None;
+        if let (Some(log), Some(request_id)) = (&self.print_log, &obs.print_request_id) {
+            let line = OutcomeRecord::new(request_id.to_string(), obs.text.clone(), obs.at);
+            if let Err(e) = log.append(&PrintLogEntry::Outcome(line)).await {
+                tracing::warn!("print log: {e}");
+                warning = Some(format!(
+                    "The observation is saved, but the print log could not be written: {e}. Do not record it \
+                     again; tell the person, who can check the server's data folder."
+                ));
+            }
+        }
         let scope = match &obs.project {
             Some(p) => format!("the project at {p}"),
             None => "the whole machine".into(),
         };
-        Ok(json!({"ok": true, "observation_id": obs.id, "scope": scope}))
+        let mut out = json!({"ok": true, "observation_id": obs.id, "scope": scope});
+        if let Some(w) = warning {
+            out["warning"] = json!(w);
+        }
+        Ok(out)
     }
 }
 
@@ -356,6 +376,88 @@ mod tests {
             );
         }
         assert!(!f.observations_file().exists());
+    }
+
+    #[tokio::test]
+    async fn an_outcome_for_a_print_goes_to_the_print_log_when_it_is_on() {
+        let f = Fixture::new();
+        let r = f.registry();
+        let ctx = f.ctx(PermissionMode::Ask);
+        let id = physical_types::PrintRequestId::new().to_string();
+        r.invoke(
+            &ctx,
+            "record_observation",
+            json!({"kind": "print", "text": "Hook fits the drawer.", "print_request_id": id}),
+        )
+        .await
+        .unwrap();
+        r.invoke(
+            &ctx,
+            "record_observation",
+            json!({"kind": "filament", "text": "The black PETG strings."}),
+        )
+        .await
+        .unwrap();
+
+        let lines = crate::PrintLog::new(f.print_log_file())
+            .read()
+            .await
+            .unwrap();
+        assert_eq!(lines.len(), 1, "only the observation that names a print");
+        match &lines[0] {
+            crate::PrintLogEntry::Outcome(o) => {
+                assert_eq!(o.request_id, id);
+                assert_eq!(o.text, "Hook fits the drawer.");
+                assert_eq!(o.by, ObservedBy::Agent);
+            }
+            other => panic!("expected an outcome line, got {other:?}"),
+        }
+        assert!(f.observations_file().exists(), "the memory still gets it");
+    }
+
+    #[tokio::test]
+    async fn nothing_is_written_to_the_print_log_when_it_is_off() {
+        let f = Fixture::new();
+        let mut deps = f.deps();
+        deps.print_log = None;
+        let tool = RecordObservation::new(&deps);
+        let ctx = f.ctx(PermissionMode::Ask);
+        let id = physical_types::PrintRequestId::new().to_string();
+        tool.call(
+            &ctx,
+            json!({"kind": "print", "text": "Hook fits.", "print_request_id": id}),
+        )
+        .await
+        .unwrap();
+        assert!(!f.print_log_file().exists());
+        assert!(f.observations_file().exists());
+    }
+
+    #[tokio::test]
+    async fn a_print_log_that_cannot_be_written_is_a_warning_after_the_observation_is_saved() {
+        let f = Fixture::new();
+        let mut deps = f.deps();
+        // A folder where the file should be: appending fails.
+        let blocked = f.workspace.join("blocked-log");
+        std::fs::create_dir_all(&blocked).unwrap();
+        deps.print_log = Some(std::sync::Arc::new(crate::PrintLog::new(blocked)));
+        let tool = RecordObservation::new(&deps);
+        let id = physical_types::PrintRequestId::new().to_string();
+        let out = tool
+            .call(
+                &f.ctx(PermissionMode::Ask),
+                json!({"kind": "print", "text": "Hook fits.", "print_request_id": id}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(out["ok"], true);
+        assert!(
+            out["warning"]
+                .as_str()
+                .unwrap()
+                .contains("Do not record it again")
+        );
+        assert!(f.observations_file().exists());
     }
 
     #[tokio::test]

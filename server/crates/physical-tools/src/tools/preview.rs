@@ -113,7 +113,30 @@ async fn current_app(State(app): State<ViewerApp>, Query(q): Query<Have>) -> Res
     (cors, Json(body)).into_response()
 }
 
-type Pages = Arc<Vec<Value>>;
+/// The pages of one file. Simulation results can be large, so their pages are kept as JSON text (a tenth of the
+/// memory of parsed values) and parsed one at a time.
+enum Paged {
+    Values(Vec<Value>),
+    Text(Vec<String>),
+}
+
+impl Paged {
+    fn len(&self) -> usize {
+        match self {
+            Paged::Values(v) => v.len(),
+            Paged::Text(t) => t.len(),
+        }
+    }
+
+    fn page(&self, n: usize) -> Option<Value> {
+        match self {
+            Paged::Values(v) => v.get(n).cloned(),
+            Paged::Text(t) => t.get(n).and_then(|s| serde_json::from_str(s).ok()),
+        }
+    }
+}
+
+type Pages = Arc<Paged>;
 
 pub struct PreviewData {
     blobs: Arc<dyn BlobStore>,
@@ -150,12 +173,26 @@ impl PreviewData {
         })?;
         let kind_owned = kind.to_string();
         let pages = tokio::task::spawn_blocking(move || match kind_owned.as_str() {
-            "gcode" => Ok(preview::gcode_pages(&String::from_utf8_lossy(&data))),
-            _ => preview::stl_pages(&data),
+            "gcode" => Ok(Paged::Values(preview::gcode_pages(
+                &String::from_utf8_lossy(&data),
+            ))),
+            "simulation" => {
+                let r: physical_sim_results::SimResult = serde_json::from_slice(&data)
+                    .map_err(|e| format!("the stored file is not a simulation result: {e}"))?;
+                Ok(Paged::Text(
+                    physical_sim_results::pages(&r)
+                        .iter()
+                        .map(Value::to_string)
+                        .collect(),
+                ))
+            }
+            _ => preview::stl_pages(&data)
+                .map(Paged::Values)
+                .map_err(|e| e.to_string()),
         })
         .await
         .map_err(|e| ToolError::Failed(format!("preview parsing stopped: {e}")))?
-        .map_err(|e| ToolError::InvalidInput(e.to_string()))?;
+        .map_err(ToolError::InvalidInput)?;
         let pages = Arc::new(pages);
         self.remember(key, pages.clone());
         Ok(pages)
@@ -177,15 +214,16 @@ impl Tool for PreviewData {
     }
 
     fn description(&self) -> &str {
-        "Used by the 3D viewer app, not by agents: one page of a stored model (`kind: model`, an STL) or sliced \
-         print (`kind: gcode`) as geometry for drawing. Pages start at 0; follow `next_page` until it is null."
+        "Used by the 3D viewer app, not by agents: one page of a stored model (`kind: model`, an STL), sliced \
+         print (`kind: gcode`) or simulation result (`kind: simulation`) for drawing. Pages start at 0; follow \
+         `next_page` until it is null."
     }
 
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "kind": {"type": "string", "enum": ["model", "gcode"]},
+                "kind": {"type": "string", "enum": ["model", "gcode", "simulation"]},
                 "sha256": {"type": "string", "description": "The stored file's sha256."},
                 "page": {"type": "integer", "minimum": 0, "description": "Page number, from 0."}
             },
@@ -209,7 +247,7 @@ impl Tool for PreviewData {
     async fn call(&self, _ctx: &ToolContext, input: Value) -> Result<Value, ToolError> {
         let input: Input = parse_input(self.name(), input)?;
         let pages = self.pages(&input.kind, &input.sha256).await?;
-        pages.get(input.page).cloned().ok_or_else(|| {
+        pages.page(input.page).ok_or_else(|| {
             ToolError::InvalidInput(format!(
                 "page {} does not exist (there are {})",
                 input.page,

@@ -1,0 +1,52 @@
+id = "elmer"
+name = "Elmer FEM"
+version = "26.2.1"
+summary = "Elmer finite element solver for structural, thermal and coupled problems, from source (ElmerSolver, ElmerGrid)."
+domains = ["fea", "thermal"]
+homepage = "https://www.elmerfem.org"
+license = "GPL-2.0-or-later"
+gpu = "none"
+approx_size_mb = 900
+platforms = ["linux-64"]
+channels = ["conda-forge"]
+specs = ["cmake", "make", "c-compiler", "cxx-compiler", "fortran-compiler", "openblas"]
+programs = ["ElmerSolver", "ElmerGrid"]
+system_programs = ["ElmerSolver"]
+
+[source]
+url = "https://github.com/ElmerCSC/elmerfem/releases/download/release-26.2.1/elmerfem-release-26.2.1.tar.gz"
+sha256 = "729809851d07b0ee8d7aff636bc21745d65b35c94d90027f39958fb759ec1d31"
+approx_build_minutes = 25
+build = [
+    # The environment's compilers by full path: left to search, CMake finds a system Fortran first and then takes
+    # the system C and C++ compilers next to it. The rpath lets the installed programs find OpenBLAS and the
+    # Fortran runtime in the environment.
+    ["cmake", "-S", "{src}", "-B", "{build}", "-DCMAKE_INSTALL_PREFIX={prefix}", "-DCMAKE_PREFIX_PATH={prefix}",
+     "-DCMAKE_C_COMPILER={prefix}/bin/gcc", "-DCMAKE_CXX_COMPILER={prefix}/bin/g++", "-DCMAKE_Fortran_COMPILER={prefix}/bin/gfortran",
+     "-DCMAKE_EXE_LINKER_FLAGS=-Wl,-rpath,{prefix}/lib", "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-rpath,{prefix}/lib",
+     "-DCMAKE_BUILD_TYPE=Release", "-DBLA_VENDOR=OpenBLAS", "-DWITH_MPI=OFF", "-DWITH_OpenMP=ON", "-DWITH_ELMERGUI=OFF", "-DWITH_ElmerIce=OFF"],
+    ["cmake", "--build", "{build}", "-j", "{jobs}"],
+    ["cmake", "--install", "{build}"],
+]
+
+[results]
+formats = ["vtu", "pvd"]
+how = 'Add a ResultOutputSolver section with Output Format = vtu. ElmerSolver writes case_t*.vtu files and a .pvd index for time steps. Give show_simulation the .pvd, or one .vtu for a steady run.'
+
+[check]
+program = "ElmerSolver"
+args = ["-v"]
+expect = "Version:"
+
+[usage]
+notes = """
+Input: a solver input file (.sif) with Header, Simulation, Constants, Body, Material, Equation, Solver and Boundary
+Condition sections. The mesh is a directory of Elmer files (mesh.header, mesh.nodes, mesh.elements, mesh.boundary).
+Mesh: program "ElmerGrid", args ["14", "2", "part.msh"] converts a Gmsh .msh to the Elmer mesh format (14 = Gmsh in, 2 = Elmer out).
+ElmerGrid writes the mesh files into a folder named after the input (look with ls before you write the .sif).
+Run: run_simulation with program "ElmerSolver", args ["case.sif"], cwd = the folder with the .sif and the mesh.
+Writes: results files named in the .sif (Output Format = vtu gives .vtu and .pvd), plus the log on stdout.
+Pitfall: the exit code can be 0 after a warning. Search stdout for "Fatal" and "Error" lines.
+Pitfall: ElmerSolver reads ELMERSOLVER_STARTINFO when no file is given. Always pass the .sif explicitly.
+Pitfall: the .sif names the mesh folder in Header / Mesh DB. Use a path relative to the cwd.
+"""

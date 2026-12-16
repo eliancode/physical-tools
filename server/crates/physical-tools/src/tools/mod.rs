@@ -15,6 +15,8 @@ mod memory;
 mod preview;
 mod print;
 mod show;
+mod sims;
+mod simulation_card;
 mod slice;
 
 use crate::{ToolError, ToolRegistry};
@@ -31,6 +33,7 @@ use std::sync::Arc;
 
 pub use cad::CadConfig;
 pub use preview::ViewerApp;
+pub use sims::{InstallJobs, SimsDeps};
 
 /// What the tools need from the rest of the server.
 #[derive(Clone)]
@@ -47,6 +50,10 @@ pub struct ToolDeps {
     pub feedback_file: PathBuf,
     /// The memory of the physical world (`record_observation`, `recall_observations`).
     pub world: Arc<crate::WorldLog>,
+    /// Simulation: the engine store, the catalog, the runs and the installs this server started.
+    pub sims: SimsDeps,
+    /// The opt-in print log. `None` when it is off: nothing is written.
+    pub print_log: Option<Arc<crate::PrintLog>>,
 }
 
 /// The MCP App for previews, the queue, printers and filament (`apps/viewer.html`).
@@ -99,6 +106,15 @@ pub fn standard_registry(deps: ToolDeps) -> ToolRegistry {
         Arc::new(feedback::ListFeedback::new(&deps)),
         Arc::new(memory::RecordObservation::new(&deps)),
         Arc::new(memory::RecallObservations::new(&deps)),
+        Arc::new(sims::ListSimulators::new(&deps)),
+        Arc::new(sims::SimulatorInfo::new(&deps)),
+        Arc::new(sims::InstallSimulator::new(&deps)),
+        Arc::new(sims::UninstallSimulator::new(&deps)),
+        Arc::new(sims::RunSimulation::new(&deps)),
+        Arc::new(sims::SimulationStatus::new(&deps)),
+        Arc::new(sims::CancelSimulation::new(&deps)),
+        Arc::new(sims::CleanSimulatorCache::new(&deps)),
+        Arc::new(simulation_card::ShowSimulation::new(&deps)),
     ];
     for t in tools {
         r.register(t).expect("the standard tool names are unique");
@@ -152,17 +168,21 @@ mod tests {
     use physical_types::permissions::{Capability, PermissionMode};
 
     /// Every standard tool and the capability it must need, in name order. A new tool must be added here on purpose.
-    const EXPECTED: [(&str, Capability); 27] = [
+    const EXPECTED: [(&str, Capability); 36] = [
         ("add_spool", Capability::ManageFilament),
         ("cad_build", Capability::RunCad),
         ("cancel_print", Capability::StartPrint),
+        ("cancel_simulation", Capability::Simulate),
+        ("clean_simulator_cache", Capability::Simulate),
         ("decline_print_request", Capability::RequestPrint),
         ("file_feedback", Capability::Feedback),
         ("file_print_request", Capability::RequestPrint),
+        ("install_simulator", Capability::Simulate),
         ("list_devices", Capability::ReadDevices),
         ("list_feedback", Capability::Feedback),
         ("list_filament", Capability::ReadDevices),
         ("list_presets", Capability::ReadDevices),
+        ("list_simulators", Capability::ReadWorkspace),
         ("load_spool", Capability::ManageFilament),
         ("physical_briefing", Capability::ReadWorkspace),
         ("preview_data", Capability::ReadWorkspace),
@@ -175,9 +195,14 @@ mod tests {
         ("remove_from_queue", Capability::RequestPrint),
         ("remove_spool", Capability::ManageFilament),
         ("reorder_queue", Capability::RequestPrint),
+        ("run_simulation", Capability::Simulate),
         ("show_card", Capability::ReadDevices),
+        ("show_simulation", Capability::ReadWorkspace),
+        ("simulation_status", Capability::ReadWorkspace),
+        ("simulator_info", Capability::ReadWorkspace),
         ("slice_model", Capability::Slice),
         ("start_print", Capability::StartPrint),
+        ("uninstall_simulator", Capability::Simulate),
         ("unschedule_print", Capability::RequestPrint),
         ("withdraw_print_request", Capability::RequestPrint),
     ];
@@ -230,6 +255,10 @@ mod tests {
             "list_filament",
             "list_presets",
             "show_card",
+            "show_simulation",
+            "list_simulators",
+            "simulator_info",
+            "simulation_status",
         ] {
             let t = r.get(name).unwrap();
             assert_eq!(
@@ -239,7 +268,16 @@ mod tests {
             );
         }
         assert!(r.get("slice_model").unwrap().annotations().is_none());
-        for name in ["start_print", "cancel_print"] {
+        for name in ["install_simulator", "run_simulation"] {
+            assert!(r.get(name).unwrap().annotations().is_none(), "{name}");
+        }
+        for name in [
+            "start_print",
+            "cancel_print",
+            "uninstall_simulator",
+            "cancel_simulation",
+            "clean_simulator_cache",
+        ] {
             assert_eq!(
                 r.get(name).unwrap().annotations(),
                 Some(serde_json::json!({"destructiveHint": true, "readOnlyHint": false})),
@@ -248,10 +286,10 @@ mod tests {
         }
     }
 
-    /// Every tool with a card adds one to the chat on each call, so only the print request and `show_card` (asked for
-    /// by the person) have one.
+    /// Every tool with a card adds one to the chat on each call, so only the print request and the two `show_` tools
+    /// (called when there is something for the person to see) have one.
     #[test]
-    fn only_the_print_request_and_show_card_draw_a_card() {
+    fn only_the_print_request_and_the_show_tools_draw_a_card() {
         let listed = Fixture::new().registry().describe();
         let with_card: Vec<&str> = listed
             .iter()
@@ -261,7 +299,10 @@ mod tests {
             })
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(with_card, ["file_print_request", "show_card"]);
+        assert_eq!(
+            with_card,
+            ["file_print_request", "show_card", "show_simulation"]
+        );
     }
 
     /// Reading, designing, slicing, filing and filament work never approves, cancels, reorders or starts anything
@@ -325,6 +366,10 @@ mod tests {
                 let before = side_effects(&f);
                 let result = r.invoke(&f.ctx(mode), name, sample_input(&f, name)).await;
                 let granted = mode.capabilities().contains(&cap);
+                // A granted tool that refuses its sample on purpose (an install that is already there, a cancel of
+                // a run that does not exist) must refuse with its own error, not with a permission refusal.
+                const REFUSES_SAMPLE: [&str; 3] =
+                    ["install_simulator", "cancel_simulation", "show_simulation"];
                 // The expectations behind the matrix, spelled out.
                 let expected = match (mode, cap) {
                     (
@@ -344,7 +389,12 @@ mod tests {
                     (PermissionMode::Plan, _) => true,
                 };
                 assert_eq!(granted, expected, "{mode:?} {name}");
-                if granted {
+                if granted && REFUSES_SAMPLE.contains(&name) {
+                    assert!(
+                        matches!(&result, Err(ToolError::InvalidInput(_))),
+                        "{mode:?} {name}: {result:?}"
+                    );
+                } else if granted {
                     assert!(result.is_ok(), "{mode:?} {name}: {result:?}");
                 } else {
                     let mode_name = serde_json::to_value(mode).unwrap();

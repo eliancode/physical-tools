@@ -11,9 +11,11 @@ use physical_api::state::AppState;
 use physical_device::{DeviceConfig, DeviceRegistry, PluginConfig};
 use physical_device_cc2::Cc2Driver;
 use physical_printing::{PrintConfig, PrintManager, StockAnalyzer};
+use physical_sims::{Catalog, RunManager, Store as SimStore};
 use physical_store::Store;
 use physical_tools::{
-    ToolContext, ToolDeps, ViewerApp, WorldLog, card_router, mcp_router, standard_registry,
+    InstallJobs, PrintLog, SimsDeps, ToolContext, ToolDeps, ViewerApp, WorldLog, card_router,
+    mcp_router, standard_registry,
 };
 use physical_types::StreamId;
 use physical_types::event::Event;
@@ -119,13 +121,34 @@ pub async fn build_app(config: &Config) -> anyhow::Result<App> {
 
     // ---- the memory of the physical world: every print that ends ----
     let world = Arc::new(WorldLog::new(data_dir.join("observations.jsonl")));
-    PrintLogger::new(world.clone(), printing.clone()).spawn(store.events.clone());
+    // ---- the opt-in print log: each print's metadata and how it turned out. Off unless `[print_log]` says so ----
+    let print_log = config
+        .print_log
+        .enabled
+        .then(|| Arc::new(PrintLog::new(config.print_log_file())));
+    PrintLogger::new(
+        world.clone(),
+        printing.clone(),
+        registry.clone(),
+        print_log.clone(),
+    )
+    .spawn(store.events.clone());
 
     // ---- asking the person for a clear bed (only where this server may start prints at all) ----
     if may_start && let Some(path) = config.notify_send() {
         BedPrompts::new(Arc::new(NotifySend { path }), printing.clone())
             .spawn(store.events.clone());
     }
+
+    // ---- simulation: installed engines and their runs ----
+    let sims_store = SimStore::new(config.sims_dir());
+    sims_store.ensure_dirs()?;
+    let catalog = Catalog::builtin()?;
+    let runs = RunManager::new(
+        sims_store.clone(),
+        catalog.clone(),
+        config.sims.max_parallel_runs,
+    );
 
     // ---- tools and slicer ----
     let slicer = Arc::new(OrcaSlicer::new(
@@ -145,6 +168,13 @@ pub async fn build_app(config: &Config) -> anyhow::Result<App> {
         callbacks: Some(notifier.clone()),
         feedback_file: data_dir.join("feedback.jsonl"),
         world,
+        sims: SimsDeps {
+            store: sims_store,
+            catalog,
+            runs,
+            installs: InstallJobs::default(),
+        },
+        print_log,
     }));
     let card_token = if may_start {
         card_token(&data_dir)?

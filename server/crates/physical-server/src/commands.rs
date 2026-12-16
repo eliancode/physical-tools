@@ -4,6 +4,7 @@
 use crate::checks::{self, Level};
 use crate::config::{self, DEFAULT_LISTEN};
 use anyhow::Context;
+use physical_tools::{JoinedPrint, PrintLog};
 use physical_types::api::Health;
 use std::io::{IsTerminal, stdout};
 use std::path::Path;
@@ -182,6 +183,15 @@ pub fn doctor(config_path: Option<&Path>) -> anyhow::Result<bool> {
         }
         line(c.level, c.name, &c.detail);
     }
+    println!("\n{}", styled("Simulation", "1"));
+    for c in checks::sims(cfg) {
+        match c.level {
+            Level::Ok => {}
+            Level::Warn => warnings += 1,
+            Level::Fail => failures += 1,
+        }
+        line(c.level, c.name, &c.detail);
+    }
     let summary = if failures > 0 {
         styled("Setup needs attention", "1;31")
     } else if warnings > 0 {
@@ -221,4 +231,97 @@ pub fn print_schema() -> anyhow::Result<()> {
     let text = serde_json::to_string_pretty(&physical_api::schema::api_schema())?;
     println!("{text}");
     Ok(())
+}
+
+/// The print log, joined per print and newest first: a table, or JSON with `json`. Says how to turn the log on when it
+/// is off or empty. `true` on success.
+pub async fn print_log(json: bool, config_path: Option<&Path>) -> anyhow::Result<bool> {
+    let loaded = config::load(config_path)?;
+    let cfg = &loaded.config;
+    let file = cfg.print_log_file();
+    let prints = PrintLog::new(file.clone())
+        .joined()
+        .await
+        .with_context(|| format!("cannot read the print log {}", file.display()))?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&prints)?);
+        return Ok(true);
+    }
+    if prints.is_empty() {
+        if cfg.print_log.enabled {
+            println!("The print log is on, and no print has been recorded yet.");
+        } else {
+            println!(
+                "The print log is off, so prints are not recorded. To turn it on, add this to {} and restart \
+                 the server:\n\n[print_log]\nenabled = true",
+                loaded.path.display()
+            );
+        }
+        return Ok(true);
+    }
+    if !cfg.print_log.enabled {
+        println!("The print log is off: new prints are not recorded. What it kept earlier:\n");
+    }
+    print_table(&prints);
+    Ok(true)
+}
+
+/// One row per print, with its outcome texts under it.
+fn print_table(prints: &[JoinedPrint]) {
+    println!(
+        "{:<16}  {:<9}  {:<28}  {:<24}  {:<8}  {:>8}  {:>8}",
+        "When", "Outcome", "Title", "Printer", "Material", "Weight", "Est. time"
+    );
+    for j in prints {
+        match &j.print {
+            Some(p) => {
+                let printer = p.printer.name.as_deref().unwrap_or(&p.printer.device_id);
+                println!(
+                    "{:<16}  {:<9}  {:<28}  {:<24}  {:<8}  {:>8}  {:>8}",
+                    short_time(&p.at),
+                    outcome_label(p.outcome),
+                    cut(&p.title, 28),
+                    cut(printer, 24),
+                    cut(&p.filament.material, 8),
+                    format!("{:.1} g", p.weight_g),
+                    format!("{} min", p.print_time_s.estimated.div_ceil(60)),
+                );
+                if let Some(reason) = &p.reason {
+                    println!("    why: {reason}");
+                }
+            }
+            None => println!(
+                "{:<16}  {:<9}  {} (the print ended before the log was on)",
+                "-", "unknown", j.request_id
+            ),
+        }
+        for o in &j.outcomes {
+            println!("    outcome  {}  {}", short_time(&o.at), o.text);
+        }
+    }
+}
+
+fn outcome_label(outcome: physical_tools::PrintOutcome) -> &'static str {
+    use physical_tools::PrintOutcome::*;
+    match outcome {
+        Done => "done",
+        Failed => "failed",
+        Cancelled => "cancelled",
+    }
+}
+
+/// `2026-12-15 10:04`, from an RFC 3339 time (the text as is when it does not parse).
+fn short_time(at: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(at)
+        .map(|t| t.format("%Y-%m-%d %H:%M").to_string())
+        .unwrap_or_else(|_| at.to_string())
+}
+
+/// `text` cut to `max` characters, the last one an ellipsis when it is cut.
+fn cut(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        text.to_string()
+    } else {
+        text.chars().take(max - 1).collect::<String>() + "…"
+    }
 }

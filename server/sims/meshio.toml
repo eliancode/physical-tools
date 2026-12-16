@@ -1,0 +1,34 @@
+id = "meshio"
+name = "meshio"
+version = "5.3.5"
+summary = "meshio converts mesh files between formats (gmsh, vtk, vtu, xdmf, med, abaqus, su2 and more)."
+domains = ["meshing", "results"]
+homepage = "https://github.com/nschloe/meshio"
+license = "MIT"
+gpu = "none"
+approx_size_mb = 350
+platforms = ["linux-64"]
+channels = ["conda-forge"]
+specs = ["meshio ==5.3.5", "python 3.12.*", "h5py", "netcdf4"]
+programs = ["meshio", "python"]
+
+[results]
+formats = ["vtu", "vtk"]
+how = 'Convert the mesh with meshio convert in.msh out.vtu (no solver needed). Give show_simulation the .vtu (or .vtk) file.'
+
+[check]
+program = "meshio"
+args = ["--version"]
+expect = "5.3.5"
+
+[usage]
+notes = """
+Input: a mesh file in a format meshio reads (.msh from Gmsh, .vtk, .vtu, .xdmf, .med, .inp, .su2, .stl ...).
+Convert: run_simulation with program "meshio", args ["convert", "part.msh", "part.vtu"], cwd = the folder.
+The formats come from the file extensions. Use --input-format (-i) or --output-format (-o) with the name when they are not enough.
+Inspect: program "meshio", args ["info", "part.msh"] prints the cells and point data without writing.
+Python: program "python" with a script that calls meshio.read and meshio.write.
+Writes: the output file named on the command line. Nothing else.
+Pitfall: .med and .xdmf (with .h5) need h5py, which is in this environment. Both were tested.
+Pitfall: a broken mesh fails with "Couldn't read file ... as either of ...". Check the file with info before you blame the format.
+"""

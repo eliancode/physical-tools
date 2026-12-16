@@ -18,6 +18,7 @@ use std::path::PathBuf;
 mod callback;
 mod card;
 mod mcp;
+mod print_log;
 mod queue;
 mod registry;
 mod tools;
@@ -31,8 +32,11 @@ mod testkit;
 pub use callback::PrintCallbacks;
 pub use card::card_router;
 pub use mcp::{McpResource, mcp_router};
+pub use print_log::{
+    JoinedPrint, OutcomeRecord, PrintLog, PrintLogEntry, PrintOutcome, PrintRecord,
+};
 pub use registry::ToolRegistry;
-pub use tools::{CadConfig, ToolDeps, ViewerApp, standard_registry};
+pub use tools::{CadConfig, InstallJobs, SimsDeps, ToolDeps, ViewerApp, standard_registry};
 pub use world::{Observation, ObservationKind, ObservedBy, WorldLog};
 
 /// Why a scheduled start was dropped when the person called it off. Anything else that drops one is news to them.

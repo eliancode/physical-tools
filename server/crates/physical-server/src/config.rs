@@ -18,6 +18,13 @@
 //! python = "/path/to/workers/cad/.venv/bin/python"
 //! script = "/path/to/workers/cad/cad_build.py"
 //!
+//! [sims]                         # simulation manager: installed engines and their runs
+//! dir = "~/.local/share/physical-tools/sims"   # default: <data_dir>/sims; absolute path or ~/
+//! max_parallel_runs = 2          # simulator runs at once, 1..=16
+//!
+//! [print_log]                    # opt-in, off by default: each print's metadata and how it turned out
+//! enabled = false                # true: append to <data_dir>/print-log.jsonl (`physical-server print-log` reads it)
+//!
 //! [[devices]]
 //! id = "dev_cc2"
 //! name = "Centauri Carbon 2"
@@ -67,6 +74,10 @@ pub struct Config {
     pub cad: CadSection,
     #[serde(default)]
     pub notify: NotifySection,
+    #[serde(default)]
+    pub sims: SimsSection,
+    #[serde(default)]
+    pub print_log: PrintLogSection,
 }
 
 /// One printer. Fields are read once `wiring` connects the device registry.
@@ -160,6 +171,33 @@ fn default_mode() -> PermissionMode {
     PermissionMode::Plan
 }
 
+/// The simulation manager's store and run limits.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SimsSection {
+    /// Where installed simulators, their caches and their runs live. Left out, `<data_dir>/sims`.
+    pub dir: Option<PathBuf>,
+    /// How many simulator runs may execute at once. Must be 1 to 16.
+    #[serde(default = "default_max_parallel_runs")]
+    pub max_parallel_runs: usize,
+}
+
+impl Default for SimsSection {
+    fn default() -> Self {
+        Self {
+            dir: None,
+            max_parallel_runs: default_max_parallel_runs(),
+        }
+    }
+}
+
+/// Upper bound of `[sims] max_parallel_runs`.
+pub const MAX_PARALLEL_RUNS: usize = 16;
+
+fn default_max_parallel_runs() -> usize {
+    2
+}
+
 fn default_roots() -> Vec<PathBuf> {
     vec![PathBuf::from("~/Repos")]
 }
@@ -193,6 +231,15 @@ pub struct NotifySection {
     pub desktop: Option<bool>,
     /// The `notify-send` program for those notifications. Default: `notify-send` from `PATH`.
     pub notify_send: Option<PathBuf>,
+}
+
+/// The opt-in print log. Off unless `enabled` is true.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrintLogSection {
+    /// When true, every print that ends is appended to `<data_dir>/print-log.jsonl`, with how it turned out.
+    #[serde(default)]
+    pub enabled: bool,
 }
 
 /// The root of this checkout, from the crate's manifest directory (`crates/physical-server` is two levels down).
@@ -285,6 +332,9 @@ impl Config {
         {
             *p = expand_home(p);
         }
+        if let Some(p) = &mut self.sims.dir {
+            *p = expand_home(p);
+        }
         if let Some(p) = &mut self.slicer.orca_path {
             *p = expand_home(p);
         }
@@ -356,6 +406,19 @@ impl Config {
         }
     }
 
+    /// The print log file: `<data_dir>/print-log.jsonl`.
+    pub fn print_log_file(&self) -> PathBuf {
+        self.data_dir.join("print-log.jsonl")
+    }
+
+    /// The simulation manager's store: `[sims] dir`, else `<data_dir>/sims`.
+    pub fn sims_dir(&self) -> PathBuf {
+        self.sims
+            .dir
+            .clone()
+            .unwrap_or_else(|| self.data_dir.join("sims"))
+    }
+
     /// What the server grants agents, from `[permissions]`.
     pub fn permissions(&self) -> AutoPermissions {
         AutoPermissions {
@@ -376,6 +439,20 @@ impl Config {
             bail!(
                 "data_dir must be an absolute path (or start with ~/), got {}",
                 self.data_dir.display()
+            );
+        }
+        if let Some(dir) = &self.sims.dir
+            && !dir.is_absolute()
+        {
+            bail!(
+                "[sims] dir must be an absolute path (or start with ~/), got {}",
+                dir.display()
+            );
+        }
+        if !(1..=MAX_PARALLEL_RUNS).contains(&self.sims.max_parallel_runs) {
+            bail!(
+                "[sims] max_parallel_runs must be between 1 and {MAX_PARALLEL_RUNS}, got {}",
+                self.sims.max_parallel_runs
             );
         }
         let mut ids = HashSet::new();
@@ -440,6 +517,75 @@ mod tests {
         assert!(c.roots()[0].ends_with("Repos") && c.roots()[0].is_absolute());
         assert_eq!(c.permissions().mode, PermissionMode::Plan);
         assert!(c.permissions().extra.is_empty());
+        assert_eq!(c.sims_dir(), c.data_dir.join("sims"));
+        assert_eq!(c.sims.max_parallel_runs, 2);
+    }
+
+    #[test]
+    fn sims_section_defaults_and_takes_overrides() {
+        let c = parse("data_dir = \"/srv/physical\"").unwrap();
+        assert_eq!(c.sims_dir(), PathBuf::from("/srv/physical/sims"));
+        let c = parse(
+            r#"
+            [sims]
+            dir = "/mnt/big/sims"
+            max_parallel_runs = 4
+            "#,
+        )
+        .unwrap();
+        assert_eq!(c.sims_dir(), PathBuf::from("/mnt/big/sims"));
+        assert_eq!(c.sims.max_parallel_runs, 4);
+        let tilde = parse("[sims]\ndir = \"~/sims\"").unwrap();
+        assert_eq!(tilde.sims_dir(), home().join("sims"));
+    }
+
+    #[test]
+    fn print_log_is_off_by_default_and_takes_enabled() {
+        let c = parse("").unwrap();
+        assert!(!c.print_log.enabled);
+        assert_eq!(
+            c.print_log_file(),
+            c.data_dir.join("print-log.jsonl"),
+            "the file sits in the data directory"
+        );
+        assert!(
+            parse("[print_log]\nenabled = true\n")
+                .unwrap()
+                .print_log
+                .enabled
+        );
+        assert!(
+            !parse("[print_log]\nenabled = false\n")
+                .unwrap()
+                .print_log
+                .enabled
+        );
+        assert!(
+            parse("[print_log]\nenable = true\n").is_err(),
+            "typos are refused"
+        );
+        assert!(parse("[print_log]\nenabled = \"yes\"\n").is_err());
+    }
+
+    #[test]
+    fn sims_section_refuses_bad_values() {
+        let err = format!(
+            "{:#}",
+            parse("[sims]\nmax_parallel_runs = 17\n").unwrap_err()
+        );
+        assert!(err.contains("between 1 and 16"), "{err}");
+        let err = format!(
+            "{:#}",
+            parse("[sims]\nmax_parallel_runs = 0\n").unwrap_err()
+        );
+        assert!(err.contains("between 1 and 16"), "{err}");
+        assert!(parse("[sims]\nmax_parallel_runs = -1\n").is_err());
+        assert!(
+            parse("[sims]\nmax_parallel_run = 2\n").is_err(),
+            "typos are refused"
+        );
+        assert!(parse("[sims]\ndir = \"relative/sims\"\n").is_err());
+        assert!(parse("[sims]\nmax_parallel_runs = 16\n").is_ok());
     }
 
     #[test]
