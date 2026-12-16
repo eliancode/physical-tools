@@ -1,12 +1,8 @@
-<h1 align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/amp-dark.webp">
-    <img src="docs/images/amp-light.webp" width="100%" alt="physicals: 3D printing for coding agents. An orange volume knob on an amplifier.">
-  </picture>
-</h1>
+<h1 align="center">physicals</h1>
 
 <p align="center">
-  <strong>Design, slice and 3D print parts from a coding agent. You approve every print.</strong>
+  <strong>3D printing for coding agents.</strong><br>
+  Design, slice and print parts from a chat. You approve every print.
 </p>
 
 <p align="center">
