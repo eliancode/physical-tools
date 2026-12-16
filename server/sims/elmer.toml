@@ -18,7 +18,13 @@ url = "https://github.com/ElmerCSC/elmerfem/releases/download/release-26.2.1/elm
 sha256 = "729809851d07b0ee8d7aff636bc21745d65b35c94d90027f39958fb759ec1d31"
 approx_build_minutes = 25
 build = [
-    ["cmake", "-S", "{src}", "-B", "{build}", "-DCMAKE_INSTALL_PREFIX={prefix}", "-DCMAKE_PREFIX_PATH={prefix}", "-DCMAKE_BUILD_TYPE=Release", "-DBLA_VENDOR=OpenBLAS", "-DWITH_MPI=OFF", "-DWITH_OpenMP=ON", "-DWITH_ELMERGUI=OFF", "-DWITH_ElmerIce=OFF"],
+    # The environment's compilers by full path: left to search, CMake finds a system Fortran first and then takes
+    # the system C and C++ compilers next to it. The rpath lets the installed programs find OpenBLAS and the
+    # Fortran runtime in the environment.
+    ["cmake", "-S", "{src}", "-B", "{build}", "-DCMAKE_INSTALL_PREFIX={prefix}", "-DCMAKE_PREFIX_PATH={prefix}",
+     "-DCMAKE_C_COMPILER={prefix}/bin/gcc", "-DCMAKE_CXX_COMPILER={prefix}/bin/g++", "-DCMAKE_Fortran_COMPILER={prefix}/bin/gfortran",
+     "-DCMAKE_EXE_LINKER_FLAGS=-Wl,-rpath,{prefix}/lib", "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-rpath,{prefix}/lib",
+     "-DCMAKE_BUILD_TYPE=Release", "-DBLA_VENDOR=OpenBLAS", "-DWITH_MPI=OFF", "-DWITH_OpenMP=ON", "-DWITH_ELMERGUI=OFF", "-DWITH_ElmerIce=OFF"],
     ["cmake", "--build", "{build}", "-j", "{jobs}"],
     ["cmake", "--install", "{build}"],
 ]
