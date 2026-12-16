@@ -8,7 +8,9 @@ The Rust server of physical-tools. Overview: [../README.md](../README.md). Desig
 cargo build --release -p physical-server
 PHYSICAL_CONFIG=path/to/server.toml ./target/release/physical-server run     # or: physical-server run --demo
 physical-server health      # one-screen summary of a running server
-physical-server doctor      # config, data dir, project roots, orca/python3/tailscale
+physical-server doctor      # config, data dir, project roots, orca/python3/tailscale, the simulation store
+physical-server sim list    # simulation engines: list, info, install, run, runs, status, cancel, result (sim --help)
+physical-server print-log   # the opt-in print log, one line per print (off unless [print_log] enabled = true)
 physical-server print-schema  # JSON Schema of the HTTP API and event types
 deploy/install.sh [--enable]   # systemd user service
 ```
@@ -16,6 +18,10 @@ deploy/install.sh [--enable]   # systemd user service
 Config: `~/.config/physical-tools/server.toml` (see `crates/physical-server/src/config.rs`). It listens on `127.0.0.1:7878`
 and, with `tailscale = true`, on the tailnet address. Never `0.0.0.0`. `roots` lists the folders agents may use
 (default `~/Repos`), and `[permissions] mode` (default `plan`) sets what they may do without a refusal.
+
+- `[sims] dir` is where simulation engines are installed (default `<data_dir>/sims`). `max_parallel_runs` (default 2,
+  1 to 16) limits the runs at once, across agents and the CLI.
+- `[print_log] enabled = false` turns on the print log, which appends to `<data_dir>/print-log.jsonl`.
 
 Agents run in T3 Code, which connects to the MCP endpoint at `http://127.0.0.1:7878/mcp` (Streamable HTTP, JSON
 only). Docs: [docs/api-v1.md](docs/api-v1.md), [docs/device-plugin-protocol.md](docs/device-plugin-protocol.md).
@@ -28,6 +34,8 @@ only). Docs: [docs/api-v1.md](docs/api-v1.md), [docs/device-plugin-protocol.md](
 | `physical-gcode` | G-code analysis and the safety checks |
 | `physical-printing` | print requests, queue, filament, one job per printer |
 | `physical-workers` | supervised worker pool, OrcaSlicer wrapper with 50 vendored printer preset families |
+| `physical-sims` | simulation engines: the catalog (`sims/*.toml`), the store, the installers (conda-forge with rattler, PyPI wheels, source builds), runs |
+| `physical-sim-results` | reads solver output (VTK, CalculiX `.frd`, the JSON result format, CSV) into what the simulation card draws |
 | `physical-tools` | agent tools, permission check at each call, the MCP endpoint (`/mcp`) |
 | `physical-api`, `physical-server` | HTTP + WebSocket API; the binary, config, health, systemd unit |
 
@@ -42,6 +50,9 @@ dir (default `~/.local/share/physical-tools/`), one JSON object per line. Why:
 The memory of the physical world (`record_observation`, `recall_observations`, and the server's own line for every
 print that ends, `crates/physical-server/src/memory.rs`) is `observations.jsonl` in the same data dir. Why:
 [../docs/agents.md](../docs/agents.md#the-memory-of-the-physical-world).
+
+Simulation: `sims/` holds one TOML file per engine, compiled into the binary and checked by a test. Commands and the
+store: `physical-server sim --help`. Why and how: [../docs/simulation.md](../docs/simulation.md).
 
 Other parts: `briefing.md` (what an agent reads before physical work, via the `physical_briefing` tool),
 `instructions.md` (the short MCP `instructions` every session with the server carries), `apps/viewer.html` (the
@@ -58,5 +69,5 @@ tests use a sandboxed mock host and intercept queue requests. The 3D test needs 
 status of the printer, and one complete print through `start_print` (upload, start, end, filament deducted).
 **Not yet checked:** pause, resume and stop on the printer, tailnet binding.
 
-Known gaps: no project system, no simulation tools; re-parsing is cached for the last 4 previews only. See
+Known gaps: no project system; re-parsing is cached for the last 4 previews only. See
 [../docs/roadmap.md](../docs/roadmap.md).

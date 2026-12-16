@@ -12,20 +12,11 @@ can be dropped. If you want to work on something listed, open an issue first so 
   are, links to their CAD and prints) is open. The context models agents make for fits (the phone a case goes around,
   see [simulation.md](simulation.md#context-modeling-and-fit-tests)) are a natural source of such objects.
 
-- **Simulation**, designed in [simulation.md](simulation.md). Optional: agents simulate only when a run can answer a
-  real question about the part, and say why on every run. The pieces, in a sensible order:
-  - **Context modeling and fit tests** in the briefing: model what a part fits around (the phone, the cable plug),
-    design the part around it, check the fit in CAD, then print only the critical section. This needs no new tools.
-  - **The runner**: our own Rust installer (rattler, plus a PyPI backend) and runner for off-the-shelf engines, with a
-    catalog file per engine.
-  - **The simulation card**: a pre-built view in the viewer (field, flow, motion, plot, compare) that the agent
-    configures and that follows the theme.
-  - **The engines**: structural and thermal FEA, CFD, motion and soft bodies, with meshing and result conversion.
-
-  No simulation tools ship today; the `simulate` capability exists but nothing uses it.
-- **Opt-in print log.** Off by default. When turned on, the server keeps how each print turned out in a few words,
-  with its printer, filament, preset and settings, on the machine. The print itself is not simulated; this data could
-  later help build a model of how a printer prints. See [simulation.md](simulation.md#the-print-itself-is-not-simulated).
+- **Simulation follow-ups.** The runner and the card are built ([simulation.md](simulation.md)). Open: coupling
+  between engines (fluid and structure through preCICE), GPU checks beyond the `gpu` field in the catalog, a binary
+  backend for engines on neither conda-forge nor PyPI, source distributions on PyPI, and a backtracking PyPI resolver.
+- **Print log fields.** The part's size and its actual print time are `null` in the [print log](simulation.md#the-print-itself-is-not-simulated)
+  until the server can know them.
 - **A project system.** v1 only has the default layout in the briefing. Open question: should a project-init tool
   write the project's chosen layout into its docs once, so later agents read it instead of guessing?
 - **More printers.** The Elegoo Centauri Carbon 2 is the only built-in driver. Support is meant to grow gradually,

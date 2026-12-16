@@ -13,10 +13,11 @@ If I have several T3 Code devices, ask me which ones first.
 ```
 
 **Design and 3D print parts from a [T3 Code](https://github.com/pingdotgg/t3code) chat.**
-physicals is a local MCP server that lets your agent write a CAD model, slice it and run your printer.
+physicals is a local MCP server that lets your agent write a CAD model, slice it, run your printer and, when a question
+needs it, simulate the part with off-the-shelf solvers.
 You can rotate the model, inspect each layer and decide when to print without leaving the thread.
 
-Printing, the queue and filament tracking work today. **CAD is in active development.** Already have an STL or 3MF? Start with [slicing](#inspect-the-layers).
+Printing, the queue and filament tracking work today, and simulation is built with 17 engines. **CAD is in active development.** Already have an STL or 3MF? Start with [slicing](#inspect-the-layers).
 
 [Set up T3 Code](#set-up-t3-code) &nbsp; / &nbsp; [Example part](docs/knob.py) &nbsp; / &nbsp; [Safety](docs/safety.md) &nbsp; / &nbsp; [Roadmap](docs/roadmap.md)
 
@@ -125,6 +126,8 @@ presets are for slicing. To control another printer, [add a device plugin](serve
 | Show you something | `show_card` (queue, printers, filament or model) |
 | Control the printer | `queue_print`, `start_print`, `cancel_print`, `printer_snapshot` |
 | Track filament | `list_filament`, `add_spool`, `load_spool`, `remove_spool` |
+| Simulate | `list_simulators`, `simulator_info`, `install_simulator`, `uninstall_simulator`, `run_simulation`, `simulation_status`, `cancel_simulation`, `clean_simulator_cache` |
+| Show a simulation result | `show_simulation` |
 | Remember the physical world | `recall_observations`, `record_observation` |
 | Give feedback | `file_feedback`, `list_feedback` |
 
