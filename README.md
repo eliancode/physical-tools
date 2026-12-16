@@ -1,33 +1,97 @@
-<h1>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/amp-dark.svg">
-    <img src="docs/images/amp-light.svg" width="100%" alt="physicals: 3D printing for coding agents in T3 Code. An orange replacement volume knob on an amplifier.">
-  </picture>
-</h1>
+<h1 align="center">physicals</h1>
 
-**Install with your agent.** Paste this into a T3 Code thread:
+<p align="center">
+  <strong>3D printing for coding agents.</strong><br>
+  Design, slice and print parts from a chat. You approve every print.
+</p>
+
+<p align="center">
+  <a href="#install"><strong>Install</strong></a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="docs/safety.md">Safety</a> ·
+  <a href="#documentation">Docs</a> ·
+  <a href="docs/roadmap.md">Roadmap</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/eliancode/physicals/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/eliancode/physicals?color=ee4800"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
+  <img alt="Runs on Linux with systemd" src="https://img.shields.io/badge/platform-Linux-lightgrey">
+  <a href="https://modelcontextprotocol.io"><img alt="An MCP server" src="https://img.shields.io/badge/MCP-server-1f2328"></a>
+</p>
+
+physicals is a local [MCP](https://modelcontextprotocol.io) server that connects your coding agent to a CAD kernel, a
+slicer and your 3D printer. Ask for a part in a [T3 Code](https://github.com/pingdotgg/t3code) thread. You can rotate
+the model and scrub through its layers in the chat, and nothing prints until you press **Print**.
+
+## What you get
+
+- **CAD in Python.** The agent writes a [build123d](https://github.com/gumyr/build123d) model, and `cad_build` checks
+  the solid and exports STEP and STL. *CAD is in active development.*
+- **Real slicing.** [OrcaSlicer](https://github.com/SoftFever/OrcaSlicer) slices with 50 bundled printer presets, and
+  every layer is on the print card.
+- **Nothing prints without you.** The server reads the G-code itself and runs
+  [13 safety checks](docs/safety.md#the-layers). Every start, cancel and camera call asks you first.
+- **A queue that waits for a clear bed.** Line prints up, reorder them or give one a start time. Finishing one print
+  never starts the next.
+- **Filament tracking.** Spool balances update when each job ends.
+- **Callbacks.** When a print ends, the server messages the thread that started it.
+- **Simulation.** When a question needs it, the agent can install one of
+  [17 engines](docs/simulation.md), such as CalculiX, OpenFOAM or MuJoCo.
+- **Memory.** Measurements, decisions and test fits are saved next to each part. Observations are shared between
+  threads, so the next session can continue where the last one stopped.
+
+## Install
+
+### Let your agent do it
+
+Paste this into a T3 Code thread on the machine that will run the printer:
 
 ```text
-Install https://github.com/eliancode/physicals in T3 Code.
-If I have several T3 Code devices, ask me which ones first.
+Install physicals by following
+https://raw.githubusercontent.com/eliancode/physicals/main/llms-install.md
 ```
 
-**Design and 3D print parts from a [T3 Code](https://github.com/pingdotgg/t3code) chat.**
-physicals is a local MCP server that lets your agent write a CAD model, slice it, run your printer and, when a question
-needs it, simulate the part with off-the-shelf solvers.
-You can rotate the model, inspect each layer and decide when to print without leaving the thread.
+[llms-install.md](llms-install.md) takes the agent through the prerequisites, your printer's details, the build,
+connecting T3 Code and a final check. It asks before installing system packages. If you have several T3 Code machines,
+it asks which ones to install on. It asks for the printer's access code through a secret prompt, never in the chat.
 
-Printing, the queue and filament tracking work today, and simulation is built with 17 engines. **CAD is in active development.** Already have an STL or 3MF? Start with [slicing](#inspect-the-layers).
+### Or by hand
 
-[Set up T3 Code](#set-up-t3-code) &nbsp; / &nbsp; [Example part](docs/knob.py) &nbsp; / &nbsp; [Safety](docs/safety.md) &nbsp; / &nbsp; [Roadmap](docs/roadmap.md)
+You'll need Linux with systemd, [Rust](https://rustup.rs), [uv](https://docs.astral.sh/uv/), `jq` and an
+[OrcaSlicer](https://github.com/SoftFever/OrcaSlicer/releases) AppImage in `~/Applications`.
 
-## Replace a missing volume knob
+1. [Describe your printer](server/docs/install.md#describe-your-printer) in `~/.config/physical-tools/printer.env`.
+   Keep its access code out of the repo.
+2. Build and start the service:
+
+   ```sh
+   git clone https://github.com/eliancode/physicals
+   cd physicals/server
+   deploy/install.sh --dry-run   # shows every step and changes nothing
+   deploy/install.sh --enable    # builds, installs and starts the service
+   physical-server doctor
+   ```
+
+3. In **T3 Code → Settings → MCP servers**, add `physical` at `http://127.0.0.1:7878/mcp`.
+4. Open a new thread and ask: **“What's on the printer, and how much filament is left?”**
+
+**Updates.** By default, `physical-update` installs the latest numbered release. Since you built `main`, run
+`physical-update --track dev` once to stay on `main`. `physical-update --auto on` checks hourly and waits until a
+restart is safe. See the [install guide](server/docs/install.md#updates).
+
+## How it works
+
+In this example, the volume knob on an amplifier is missing.
 
 > **You** &nbsp; I lost the volume knob on my amp. Make me a ribbed one, 32 mm across.
 >
-> **Agent** &nbsp; Is the shaft round or flat on one side? Can you measure its diameter, the distance from the flat to the opposite edge, and how far it sticks out?
+> **Agent** &nbsp; Is the shaft round or flat on one side? Can you measure its diameter, the distance from the flat to
+> the opposite edge, and how far it sticks out?
 >
 > **You** &nbsp; One flat side. 6 mm diameter, 4.5 mm across the flat, 12 mm long.
+
+### 1. The agent designs it
 
 <p>
   <picture>
@@ -36,21 +100,16 @@ Printing, the queue and filament tracking work today, and simulation is built wi
   </picture>
 </p>
 
-The flat stops the knob from spinning on the shaft. The agent puts those measurements in
-[knob.py](docs/knob.py) and leaves a little room for the fit. If it's too tight, the next revision is a one-line change:
+The agent puts your measurements at the top of [knob.py](docs/knob.py) and leaves a little room for the fit.
+`cad_build` runs the model, checks the solid and exports STEP and STL. You can rotate the model in the chat. If the knob
+turns out too tight, the next revision is a one-line change:
 
 ```diff
 - CLEARANCE = 0.1
 + CLEARANCE = 0.2
 ```
 
-`cad_build` runs the Python model, checks the solid and exports STEP and STL files. Ask to see the model and you can rotate it in chat.
-The agent records measurements, decisions and test fits beside the source so the next session can pick up there.
-
-## Inspect the layers
-
-The agent calls `slice_model` with **PLA, standard quality, supports off**. OrcaSlicer uses the printer's preset.
-The knob prints face down, so the socket stays open at the top. Scrub through the layers on the print request card to see where it starts.
+### 2. You check the layers
 
 <p>
   <picture>
@@ -59,17 +118,16 @@ The knob prints face down, so the socket stays open at the top. Scrub through th
   </picture>
 </p>
 
+`slice_model` uses your printer's own OrcaSlicer preset, here with PLA, standard quality and no supports. The knob
+prints face down, so the socket is open at the top. You can scrub through every layer on the print request card.
+
 **80 layers at 0.20 mm · 14 min 14 s · ~5.8 g PLA**
 
-When the agent calls `file_print_request`, the server reads the G-code itself. It checks bed limits, temperatures,
-extrusion, heater shutdown and more. If any of the [13 checks](docs/safety.md#the-layers) fail, it refuses the request.
-If they pass, the request waits for you: **Print**, **Add to queue** or **Decline** on its card, the only card a
-print adds to the chat.
+### 3. You press Print
 
-*Fictional chat and queue. Estimates come from slicing [this model](docs/knob.py) for an Elegoo Centauri Carbon 2.
-The fit hasn't been tested on hardware.*
-
-## Queue it now, print it later
+When the agent calls `file_print_request`, the server runs [13 checks](docs/safety.md#the-layers) on the G-code,
+including bed limits, temperatures, extrusion and heater shutdown. It refuses a request that fails any of them. A
+request that passes waits on its card for you to choose **Print**, **Add to queue** or **Decline**.
 
 > **You** &nbsp; Put the knob after the cable clips. I'll clear the bed when I get home.
 
@@ -79,43 +137,39 @@ The fit hasn't been tested on hardware.*
 | First in line | **Volume knob** | Waits for a clear bed |
 | Second in line | Desk feet | Drag to reorder, or remove it |
 
-Approving `queue_print` reserves a place. **Finishing the clips doesn't start the knob.** Remove the clips, check the
-filament and press start on the print's card, the queue card or the desktop notification. You can also approve `start_print` in chat,
-including a one-off start time like *not before 7 pm*.
-
-When the job ends, the server updates the spool balance and [messages the original T3 Code thread](docs/agents.md#calling-the-agent-back-when-a-print-ends).
+The knob doesn't start when the clips finish. Clear the bed, check the filament and press start on the print's card,
+the queue card or the desktop notification. You can also approve a start in chat, with a start time like *not before
+7 pm*. When the job ends, the server updates the spool and
+[messages the thread](docs/agents.md#calling-the-agent-back-when-a-print-ends):
 
 > **Agent** &nbsp; The knob finished printing. Does it slide on, and does the flat catch when you turn it?
 
-## Set up T3 Code
+<sub>The chat and the queue are made up. The estimates come from slicing [knob.py](docs/knob.py) for an Elegoo Centauri
+Carbon 2. The fit hasn't been tested on hardware.</sub>
 
-You'll need Linux with systemd, Rust, [uv](https://docs.astral.sh/uv/), `jq` and an [OrcaSlicer](https://github.com/SoftFever/OrcaSlicer) AppImage in `~/Applications`.
+## Safety
 
-1. [Configure your printer](server/docs/install.md#describe-your-printer) and install the server. Keep its access code outside the repo.
+**An agent can't start a print without you.** A Claude Code hook asks you before every queue, start, cancel or camera
+call, and the server refuses G-code that fails its checks. Two limits:
 
-   ```sh
-   git clone https://github.com/eliancode/physicals
-   cd physicals/server
-   deploy/install.sh --dry-run
-   deploy/install.sh --enable
-   physical-server doctor
-   ```
+- The hook has been verified with Claude Code, including inside T3 Code. Other agents enforce approvals differently, so
+  check yours before you turn on print control.
+- The local HTTP API has no authentication. It only listens on `127.0.0.1`.
 
-2. In **T3 Code → Settings → MCP servers**, add `physical` at `http://127.0.0.1:7878/mcp`.
-3. Try a read-only request: **“What's on the printer, and how much filament is left?”**
+The [safety model](docs/safety.md) covers the details and
+[what it does not protect against](docs/safety.md#what-this-does-not-protect-against).
 
-**Updates.** Run `physical-update` for the latest release, or `physical-update --track dev` to follow `main`.
-Enable [hourly updates](server/docs/install.md#updates), which wait until a restart is safe, with `physical-update --auto on`.
+## Printers
 
-**Approvals.** The installer adds a Claude Code hook that asks before each queue, start, cancel or camera call.
-This is verified with Claude Code in T3 Code. Check other clients before enabling print control. The local HTTP API
-has no authentication. [Read the safety limits](docs/safety.md#what-this-does-not-protect-against).
-
-**Hardware.** The built-in driver controls an Elegoo Centauri Carbon 2 in LAN-only mode. The 50 bundled printer
-presets are for slicing. To control another printer, [add a device plugin](server/docs/device-plugin-protocol.md).
+- **Controls:** the Elegoo Centauri Carbon 2 in LAN-only mode. To support another printer, write a
+  [device plugin](server/docs/device-plugin-protocol.md).
+- **Slices for:** printers with one of the 50 bundled [OrcaSlicer presets](server/presets/).
+- **Tested on a real machine and CC2:** `cad_build`, `slice_model`, all 13 G-code checks, printer status and one
+  complete print through `start_print`.
+- **Not tested on hardware yet:** pause, resume and stop. See the [roadmap](docs/roadmap.md#needs-verification-on-hardware).
 
 <details>
-<summary><strong>Tool reference and implementation</strong></summary>
+<summary><strong>All MCP tools</strong></summary>
 
 | Task | MCP tools |
 | --- | --- |
@@ -131,14 +185,35 @@ presets are for slicing. To control another printer, [add a device plugin](serve
 | Remember the physical world | `recall_observations`, `record_observation` |
 | Give feedback | `file_feedback`, `list_feedback` |
 
-One Rust service with SQLite, [build123d](https://github.com/gumyr/build123d) for CAD,
-OrcaSlicer for slicing and [three.js](https://threejs.org) for the in-chat viewer.
-Other MCP clients can use the tools without the embedded viewer. Thanks to the elegoo-homeassistant project
-for its notes on the Centauri Carbon protocol.
-
-[Architecture](docs/architecture.md) · [Agent workflow](docs/agents.md) · [Server](server/README.md) · [HTTP API](server/docs/api-v1.md)
+MCP clients other than T3 Code can use the tools, but they don't show the embedded viewer.
 
 </details>
 
-[Install guide](server/docs/install.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE) ·
-[OrcaSlicer presets](server/presets/) retain their AGPL-3.0 license.
+## Documentation
+
+| Guide | What it covers |
+| --- | --- |
+| [Install guide](server/docs/install.md) | Configuration, updates, approvals, callbacks and the queue |
+| [Agent workflow](docs/agents.md) | How agents are briefed, how a run goes and how callbacks work |
+| [Safety model](docs/safety.md) | The approval path, the G-code checks and what they don't cover |
+| [Simulation](docs/simulation.md) | The engines, the runner and the result card |
+| [Architecture](docs/architecture.md) | What the server owns and why it's built this way |
+| [Server](server/README.md) and [HTTP API](server/docs/api-v1.md) | Crates, CLI commands and endpoints |
+| [Device plugins](server/docs/device-plugin-protocol.md) | How to add a printer |
+| [Roadmap](docs/roadmap.md) | What's missing and what's undecided |
+
+## Contributing
+
+AI-assisted contributions are welcome. Most changes here are made with agents. Every change goes through a pull
+request; see [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and the development setup. Agents working on the
+code follow [AGENTS.md](AGENTS.md).
+
+## Acknowledgements
+
+physicals is one Rust service with SQLite. It uses [build123d](https://github.com/gumyr/build123d) for CAD,
+[OrcaSlicer](https://github.com/SoftFever/OrcaSlicer) for slicing and [three.js](https://threejs.org) for the in-chat
+viewer. Thanks to the elegoo-homeassistant project for its notes on the Centauri Carbon protocol.
+
+## License
+
+[MIT](LICENSE). The [OrcaSlicer presets](server/presets/) keep their AGPL-3.0 license.

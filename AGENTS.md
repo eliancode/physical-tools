@@ -1,5 +1,6 @@
 # Agent instructions
 
+- **Installing, not developing?** Follow [llms-install.md](llms-install.md). The rules below are for changing the code.
 - **No secrets in git:** the printer's access code lives in `~/.config/physical-tools/`, never here.
 
 ## Working on the repo
