@@ -1,7 +1,7 @@
 <h1>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/amp-dark.svg">
-    <img src="docs/images/amp-light.svg" width="100%" alt="physicals: 3D printing for coding agents in T3 Code. An orange replacement volume knob on an amplifier.">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/amp-dark.webp">
+    <img src="docs/images/amp-light.webp" width="100%" alt="physicals: 3D printing for coding agents in T3 Code. An orange replacement volume knob on an amplifier.">
   </picture>
 </h1>
 
