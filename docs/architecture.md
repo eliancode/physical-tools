@@ -53,6 +53,8 @@ is why the database is SQLite and why there is no auth layer.
 | `physical-gcode` | G-code analysis and the safety checks |
 | `physical-printing` | Print requests, queue, filament, one job per printer |
 | `physical-workers` | Supervised worker pool, OrcaSlicer wrapper, vendored presets |
+| `physical-sims` | Simulation engines: the catalog, the store, the installers (conda-forge, PyPI, source), runs |
+| `physical-sim-results` | Reads solver output (VTK, CalculiX, the JSON result format, CSV) into the card's result |
 | `physical-tools` | The agent tools, the per-call permission check, the `/mcp` endpoint |
 | `physical-api`, `physical-server` | HTTP and WebSocket API; the binary, config, health, systemd unit |
 
@@ -101,7 +103,7 @@ An agent's reach is a set of capabilities (`read_workspace`, `write_workspace`, 
 `server.toml`:
 
 - `ask`: read only (workspace and devices) plus feedback and the memory of the physical world; the default of the permission type
-- `design`: ask plus writing files, CAD, slicing and filament
+- `design`: ask plus writing files, CAD, slicing, simulation and filament
 - `plan`: design plus filing and managing print requests. This is the config default.
 
 `extra = [...]` adds capabilities on top. **No mode grants `start_print` or `camera`**: full autonomy is meant to be a
@@ -113,6 +115,9 @@ later, deliberate change, not a setting someone drifts into. The server enforces
   and `.stl` next to it, with bounding box, volume, mass (an upper bound, solid PLA), watertightness and warnings.
 - **Slicing:** OrcaSlicer behind one trait so nothing else knows about Orca. It arranges the part on the plate itself
   (a part built at the origin would otherwise hang off the bed's corner).
+- **Simulation:** each run is a child process in its own process group, with a time limit, watched by a supervisor
+  task. Installs run in-process with rattler; the server never shells out to `pixi`, `conda` or `pip`. The details are in
+  [simulation.md](simulation.md).
 
 ## Choices that were considered and dropped
 

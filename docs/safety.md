@@ -98,6 +98,32 @@ unasked. It has the same two layers as `start_print`.
   person's call, and the callback message says so.
 - **Pause, resume and stop** have not been verified against real hardware (see [roadmap.md](roadmap.md)).
 
+## The simulation runner
+
+The server installs and runs simulation engines (see [simulation.md](simulation.md#the-runner)). The runner is built to
+prevent mistakes. It is not a sandbox, and no simulation tool touches the printer, so the approval hook does not cover
+them.
+
+- **Not a sandbox.** A run executes a program as your OS user, with the same access to files as you. The fences below
+  do not contain a determined agent or a buggy solver.
+- **A clean environment.** A run and its smoke check start from a fixed `PATH` and shell, with only `HOME`, `USER`,
+  `LOGNAME`, `LANG`, `LC_ALL`, `TERM` and `TMPDIR` copied from the server, plus what the engine's own environment adds.
+  Tokens and other secrets in the server's environment do not reach a simulator.
+- **Programs by name.** A run starts a program by its bare name, from the simulator's own environment and only if the
+  catalog lists it (for OpenFOAM, any program in that environment's `bin/`). A path is refused.
+- **The folder is fenced.** For agents, the working folder must be an existing folder inside the configured `roots`,
+  after `..` and symlinks are resolved. The `physical-server sim` command has no such fence: the person picks the folder.
+- **Limits, enforced at the call:**
+  - a run's time limit: 600 s by default, 24 h at most, then it is stopped;
+  - at most `max_parallel_runs` runs at once (`[sims]`, 2 by default), counted across the server and the CLI;
+  - an install needs twice the engine's approximate size free on disk;
+  - an engine cannot be uninstalled while a run uses it, and the package cache cannot be emptied during an install.
+- **Nothing implicit.** A run never downloads or installs. Only `install_simulator` and `sim install` download, and only
+  for the engine they name.
+- **Downloads are checked.** Conda-forge packages against the SHA-256 in their repository record; PyPI wheels against
+  PyPI's SHA-256; a source archive against the SHA-256 pinned in its catalog entry. A file with another hash is refused
+  and nothing from it is installed. Source archives cannot unpack outside their build folder.
+
 ## Turning things off
 
 Remove `start_print` or `camera` from `extra` in `server.toml` and run `systemctl --user restart physical-server`;

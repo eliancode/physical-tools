@@ -85,6 +85,22 @@ Decisions:
   passed `notify_thread_id` to `remove_from_queue`.
 - Only prints that went through `start_print` or `queue_print` are watched.
 
+## Simulation runs
+
+Simulation is the same kind of tool use as printing, for solvers instead of printers. The briefing says when to use it:
+only when a run can answer a real question about the part, see [simulation.md](simulation.md#when-to-simulate). The flow:
+
+1. `list_simulators` and `simulator_info` show what is installed. `simulator_info` gives one engine's programs, its
+   usage notes (input format, how to run it, what it writes) and how its results reach the card.
+2. `install_simulator` installs an engine that is missing. Only it installs: a run on a missing engine fails and names
+   the install call, so nothing is downloaded by accident.
+3. `run_simulation` runs one program in a folder of the project, with its `question`, `decision` and `assumptions`. It
+   waits briefly; `simulation_status` follows the run and `cancel_simulation` stops it. The usage notes say what to
+   search for in the output, because the exit code is not always enough (the CalculiX notes say to look for `*ERROR`).
+4. `show_simulation` draws the result as a card, once per question.
+
+The person can do all of this from the command line, see [simulation.md](simulation.md#from-the-command-line).
+
 ## The memory of the physical world
 
 Agents in different threads and projects know nothing of each other, but they share one printer, one shelf of filament
@@ -136,7 +152,7 @@ Decisions:
 
 ## The viewer
 
-Only two tools draw a card, because a card is added on every call and agents call the others many times while they
+Only three tools draw a card, because a card is added on every call and agents call the others many times while they
 work:
 
 - `file_print_request` draws the print's card: 3D layers, numbers and safety checks, with **Print...**, **Add to
@@ -144,6 +160,8 @@ work:
   a declined, withdrawn or expired one shrinks to its title.
 - `show_card` draws what the person asked to see: the live `queue`, `printers`, `filament` or a `model`. Printers and
   filament are snapshots from the tool result; ask for another reading to refresh them.
+- `show_simulation` draws one simulation result: the field, flow, motion, plot or compare view, with the run's question,
+  decision and assumptions and the agent's verdict. See [simulation.md](simulation.md#the-simulation-card).
 
 In the queue, drag a print or use its arrows to change its position. The bin takes it out of the queue, after a second
 press; the print's own card has **Remove** for the same. **Print...** opens the timing and confirmation
@@ -167,6 +185,9 @@ view, and a theme change recolours open cards. Nothing names a theme. T3 Code se
   `--color-background-info` is the same blue in every theme; do not use it as the accent.
 - Corners and fonts are the ones T3 Code sends. A theme's own CSS (square corners, gradients) does not reach an app.
 - The page has no background, so the thread shows through, including a theme's background picture.
+
+The one exception is the colour scale of simulation results. It is fixed, so a stress plot means the same in a light and
+a dark theme; the frame and text of that card still follow the theme ([simulation.md](simulation.md#colours)).
 
 **Cards update themselves.** T3 Code saves a card's HTML with the message, so without help a card would stay as it was
 on the day it was made. What it saves is therefore a small shell (`server/apps/card.html`) with the workbench
