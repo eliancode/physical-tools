@@ -181,7 +181,8 @@ impl Tool for SliceModel {
          `supports` (true to add support structures for overhangs; default false) and optionally \
          `overrides`, extra slicer settings as name to value (advanced; leave empty unless you know the \
          setting name). On success the G-code is saved next to the model as `<model name>.gcode` in the \
-         same folder, and the result gives its absolute `gcode_path` and its `gcode.sha256`, which you pass to `file_print_request`. Slicing \
+         same folder, and the result gives its absolute `gcode_path` and its `gcode.sha256`, which you pass to `file_print_request`. \
+         `printer_preview` says whether the G-code carries the picture the printer's screen shows. Slicing \
          does NOT print anything and does not ask the printer for anything. Slicing can take a minute or \
          more. If it fails, the error says why (for example the model is not watertight or does not fit the \
          build volume); fix the model or settings and try again."
@@ -352,6 +353,7 @@ impl Tool for SliceModel {
             "material": material,
             "quality": quality,
             "supports": input.supports,
+            "printer_preview": has_preview(&gcode),
             "viewer": viewer("gcode", &gcode_blob.sha256),
             "summary": {
                 "file": format!("{stem}.gcode"),
@@ -367,6 +369,13 @@ impl Tool for SliceModel {
                           a note saying what the print is for."
         }))
     }
+}
+
+/// Whether the G-code carries the picture a printer shows on its screen (near its start, so only that is searched).
+fn has_preview(gcode: &[u8]) -> bool {
+    const MARK: &[u8] = b"; thumbnail begin ";
+    let head = &gcode[..gcode.len().min(64 * 1024)];
+    head.windows(MARK.len()).any(|w| w == MARK)
 }
 
 #[cfg(test)]

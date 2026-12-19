@@ -93,7 +93,8 @@ bed is clear, and the server owns the ways to say it, so none of them needs an a
   reordering the queue does not change what starts.
 - **A desktop notification** (`notify-send`) when a print ends and another is queued.
 - **The print request's card and the queue card**, the viewer app under `file_print_request` and `show_card`.
-- **The printer's screen.** While a printer is free the server uploads its queued files, named after their title. A
+- **The printer's screen.** While a printer is free the server uploads its queued files, under the clean
+  `file_name` the agent gave (`a8-front.gcode`; `a8-front-2.gcode` when that printer already got an `a8-front`). A
   job whose file name is a queued request's is that request: it goes `armed` (by the person) and `running`.
 
 ## Permissions: capabilities, not roles

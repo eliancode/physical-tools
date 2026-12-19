@@ -280,6 +280,7 @@ impl FakePrinting {
             id: PrintRequestId::new(),
             device_id: device_id.clone(),
             title: title.into(),
+            file_name: None,
             note: "seeded by the in-memory fake".into(),
             model: None,
             gcode,

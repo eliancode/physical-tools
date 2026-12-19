@@ -6,6 +6,7 @@ mod orca;
 mod pool;
 mod presets;
 mod process;
+mod render;
 mod thumbnail;
 
 pub use orca::{OrcaConfig, OrcaSlicer, find_binary};
