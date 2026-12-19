@@ -935,10 +935,15 @@ impl PrintService for PrintManager {
         }
 
         let now = Ts::now();
+        // Under the command lock, so two requests cannot take the same name.
+        let file_name = self
+            .lock_state()
+            .free_file_name(&new.device_id, &new.file_name);
         let request = PrintRequest {
             id: PrintRequestId::new(),
             device_id: new.device_id,
             title: new.title,
+            file_name: Some(file_name),
             note: new.note,
             model: new.model,
             gcode,

@@ -433,6 +433,7 @@ impl Rig {
         NewPrintRequest {
             device_id: self.printers[printer].id(),
             title: "Bracket".into(),
+            file_name: "bracket".into(),
             note: "holds the thing".into(),
             model: None,
             gcode: self.gcode().await,

@@ -16,7 +16,7 @@ use physical_device::DeviceLookup;
 use physical_printing::{NewPrintRequest, PrintError, PrintService};
 use physical_store::BlobStore;
 use physical_types::permissions::Capability;
-use physical_types::printing::PrintRequestState;
+use physical_types::printing::{MAX_FILE_NAME, PrintRequestState, check_file_name};
 use physical_types::{BlobRef, DeviceId, PrintRequestId, SpoolId};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -190,6 +190,7 @@ impl FilePrintRequest {
 struct FileInput {
     device_id: String,
     title: String,
+    file_name: String,
     note: String,
     material: String,
     preset_family: String,
@@ -213,29 +214,6 @@ fn print_time(seconds: u32) -> String {
     }
 }
 
-fn slug(title: &str) -> String {
-    let s: String = title
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() {
-                c.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let s = s
-        .split('-')
-        .filter(|p| !p.is_empty())
-        .collect::<Vec<_>>()
-        .join("-");
-    if s.is_empty() {
-        "print".into()
-    } else {
-        s.chars().take(60).collect()
-    }
-}
-
 #[async_trait]
 impl Tool for FilePrintRequest {
     fn name(&self) -> &str {
@@ -248,7 +226,8 @@ impl Tool for FilePrintRequest {
          is loaded. File once, when the design is ready: every call adds another card to the chat. If you have \
          to change a filed print, `withdraw_print_request` the old one first. \
          Before calling this, slice the model with \
-         `slice_model` and use its result. Give: `device_id` (from `list_devices`), a short `title`, a \
+         `slice_model` and use its result. Give: `device_id` (from `list_devices`), a short `title`, a clean `file_name` (the person reads it on the \
+         printer's screen), a \
          `note` that tells the person what the print is for and anything they should know or check (for \
          example 'test fit of the bracket, PETG spool must be loaded'), `material`, `preset_family`, and the \
          sliced file as exactly one of `gcode_sha256` (from `slice_model`) or `gcode_path` (the absolute path \
@@ -265,10 +244,11 @@ impl Tool for FilePrintRequest {
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
-            "required": ["device_id", "title", "note", "material", "preset_family"],
+            "required": ["device_id", "title", "file_name", "note", "material", "preset_family"],
             "properties": {
                 "device_id": {"type": "string", "description": "The printer's id from `list_devices`."},
                 "title": {"type": "string", "description": "Short name of the print, shown in the review list. At most 120 characters."},
+                "file_name": {"type": "string", "maxLength": MAX_FILE_NAME, "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "description": "What the file is called on the printer's screen, such as `a8-front` or `phone-stand`: the part, in as few words as tell it apart. Lowercase words and digits joined by hyphens, no extension, at most 32 characters. Settings, reasons, sizes and 'reprint' belong in `title` or `note`. If the name is already in use the server adds -2, -3, and so on."},
                 "note": {"type": "string", "description": "What the print is for and what the person should know or check. Plain sentences."},
                 "material": {"type": "string", "description": "Filament material the G-code was sliced for, e.g. `PLA`."},
                 "preset_family": {"type": "string", "description": "Slicer preset family used, e.g. `elegoo-cc2`."},
@@ -308,6 +288,13 @@ impl Tool for FilePrintRequest {
                 "`note` must say what the print is for (1 to {MAX_NOTE} characters)."
             )));
         }
+        let file_name = input.file_name.trim().to_string();
+        check_file_name(&file_name).map_err(|why| {
+            ToolError::InvalidInput(format!(
+                "`file_name` \"{file_name}\" is not a clean name for the printer's screen: {why}. Name the part, \
+                 such as `a8-front` or `phone-stand`."
+            ))
+        })?;
         let device_id = DeviceId::from(input.device_id.trim());
         let Some(device) = self.devices.get(&device_id) else {
             let known: Vec<String> = self
@@ -328,7 +315,7 @@ impl Tool for FilePrintRequest {
         let profile = device.profile().clone();
         let printer_name = device.info().name.clone();
 
-        let name = format!("{}.gcode", slug(&title));
+        let name = format!("{}.gcode", file_name);
         let gcode = match (&input.gcode_sha256, &input.gcode_path) {
             (Some(sha), None) => self.blob_from_sha(sha, name, "text/x.gcode").await?,
             (None, Some(path)) => self.blob_from_path(ctx, path, "text/x.gcode").await?,
@@ -340,7 +327,7 @@ impl Tool for FilePrintRequest {
         };
         let model = match (&input.model_sha256, &input.model_path) {
             (Some(sha), None) => Some(
-                self.blob_from_sha(sha, format!("{}.stl", slug(&title)), "model/stl")
+                self.blob_from_sha(sha, format!("{}.stl", file_name), "model/stl")
                     .await?,
             ),
             (None, Some(path)) => {
@@ -365,6 +352,7 @@ impl Tool for FilePrintRequest {
             .file_request(NewPrintRequest {
                 device_id,
                 title,
+                file_name,
                 note,
                 model,
                 gcode: gcode.clone(),
@@ -409,6 +397,7 @@ impl Tool for FilePrintRequest {
             "request_id": req.id,
             "state": req.state,
             "title": req.title,
+            "printer_file": req.printer_file(),
             "device_id": req.device_id,
             "gcode": blob_view(&req.gcode),
             "summary": {
@@ -452,7 +441,7 @@ mod tests {
     }
 
     fn base(f: &Fixture) -> Value {
-        json!({"device_id": "dev_one", "title": "Bracket v2", "note": "Test fit; PETG please",
+        json!({"device_id": "dev_one", "title": "Bracket v2", "file_name": "bracket", "note": "Test fit; PETG please",
                "material": "PETG", "preset_family": "elegoo-cc2",
                "gcode_path": f.workspace.join("part.gcode").display().to_string(),
                "model_path": f.workspace.join("part.stl").display().to_string(),
@@ -476,6 +465,7 @@ mod tests {
         let sha = out["gcode"]["sha256"].as_str().unwrap();
         assert_eq!(out["viewer"], viewer("gcode", sha));
         assert_eq!(out["summary"]["printer"], "Printer dev_one");
+        assert_eq!(out["printer_file"], "bracket.gcode");
         assert_eq!(out["summary"]["preset"], "elegoo-cc2");
         assert_eq!(out["summary"]["print_time"], "1 h 0 min");
         assert_eq!(out["summary"]["state"], "awaiting_review");
@@ -581,6 +571,12 @@ mod tests {
         let mut device = base(&f);
         device["device_id"] = json!("dev_nope");
         cases.push(device);
+        let mut long = base(&f);
+        long["file_name"] = json!("Bracket v2, standard settings (reprint)");
+        cases.push(long);
+        let mut unnamed = base(&f);
+        unnamed.as_object_mut().unwrap().remove("file_name");
+        cases.push(unnamed);
         let mut note = base(&f);
         note["note"] = json!("   ");
         cases.push(note);

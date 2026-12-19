@@ -27,6 +27,15 @@ cad_build writes the .step and .stl next to the .py; slice_model writes the
 .gcode next to the model. Do not commit G-code (the server keeps its own copy);
 the log references a print by its request id.
 
+NAMES
+The person reads file names on the printer's small screen and in the project.
+Name a part by what it is, in as few words as tell it apart: a8-front,
+phone-stand. Lowercase words joined by hyphens (in the project, its own naming
+comes first). No settings, sizes, reasons, dates, "final" or "v2": those go in
+the print's title, its note and the part's log. Give the .stl that clean name
+from the start, and pass it as file_name to file_print_request, which refuses
+anything else. A reprint keeps its name; the server numbers it if needed.
+
 LEAVE TRACES
 The next agent has none of your context. Keep each part's README.md current:
 requirements; every measurement and where it came from; each decision with its
@@ -95,10 +104,13 @@ against it with record_observation.
 
 REQUESTING A PRINT
 Slice with slice_model (pick a preset from list_presets), then file a print
-request with file_print_request: title, why, what you expect and want checked,
+request with file_print_request: file_name (see NAMES), title, why, what you expect and want checked,
 and notify_thread_id (see below). The server computes weight, time and its own
 G-code checks and shows the person one card: the 3D layers, with buttons to
 print, queue or decline. Then stop and tell the person the request is ready.
+slice_model puts a picture of the part into the G-code for the printer's screen.
+File G-code from slice_model, never from elsewhere or edited, so it is there. If
+printer_preview is false, the slicer log says why: file_feedback it, carry on.
 
 ONE CARD PER PRINT
 File once, when the design is ready: check drafts yourself, do not file them.

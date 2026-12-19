@@ -10,13 +10,15 @@ use physical_types::event::{Event, StoredEvent};
 use physical_types::filament::Spool;
 use physical_types::printing::{PrintRequest, PrintRequestState, ScheduledStart};
 use physical_types::*;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct State {
     pub requests: BTreeMap<PrintRequestId, PrintRequest>,
     /// Approved requests, first to print first. Exactly the requests whose state is `Approved`.
     pub order: Vec<PrintRequestId>,
+    /// Requests that were approved at some time, so their file may be on the printer.
+    pub queued_once: HashSet<PrintRequestId>,
     pub spools: BTreeMap<SpoolId, Spool>,
     /// Confirmed later starts, one per printer. Only ever for a request that is `Approved`.
     pub scheduled: BTreeMap<DeviceId, ScheduledStart>,
@@ -27,6 +29,25 @@ pub(crate) struct State {
 }
 
 impl State {
+    /// `wanted`, or `wanted-2`, `wanted-3`, ...: the first name no other file of `device_id` has. A request that
+    /// ended before anyone approved it never reached the printer, so its name is free again.
+    pub fn free_file_name(&self, device_id: &DeviceId, wanted: &str) -> String {
+        let taken: HashSet<String> = self
+            .requests
+            .values()
+            .filter(|r| &r.device_id == device_id)
+            .filter(|r| !r.state.is_terminal() || self.queued_once.contains(&r.id))
+            .map(PrintRequest::printer_file)
+            .collect();
+        let mut name = wanted.to_owned();
+        let mut n = 2;
+        while taken.contains(&format!("{name}.gcode")) {
+            name = format!("{wanted}-{n}");
+            n += 1;
+        }
+        name
+    }
+
     pub fn apply(&mut self, row: &StoredEvent) {
         if row.seq <= self.applied_seq {
             return;
@@ -36,6 +57,7 @@ impl State {
             Event::PrintRequestFiled { request } => {
                 self.requests.insert(request.id.clone(), request.clone());
                 if request.state == PrintRequestState::Approved {
+                    self.queued_once.insert(request.id.clone());
                     self.order.push(request.id.clone());
                 }
             }
@@ -54,6 +76,7 @@ impl State {
                         r.reason = reason.clone();
                     }
                     if *to == PrintRequestState::Approved {
+                        self.queued_once.insert(request_id.clone());
                         if !self.order.contains(request_id) {
                             self.order.push(request_id.clone());
                         }

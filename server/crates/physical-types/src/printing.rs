@@ -85,6 +85,10 @@ pub struct PrintRequest {
     pub device_id: DeviceId,
     /// What the requester says this print is for.
     pub title: String,
+    /// What the sliced file is called on the printer, without `.gcode`; unique there. `None` on requests filed
+    /// before 2026-12-19, whose file is named after the title.
+    #[serde(default)]
+    pub file_name: Option<String>,
     pub note: String,
     /// The designed model, for the 3D preview.
     pub model: Option<BlobRef>,
@@ -100,10 +104,49 @@ pub struct PrintRequest {
     pub reason: Option<String>,
 }
 
+/// The longest name a file may be given for the printer, so its screen can show it in full.
+pub const MAX_FILE_NAME: usize = 32;
+
+/// Words that say nothing about what a part is. A name made only of these is refused.
+const EMPTY_WORDS: &[&str] = &[
+    "a", "cad", "copy", "draft", "file", "final", "fixed", "gcode", "model", "new", "object",
+    "output", "part", "print", "reprint", "stl", "temp", "test", "the", "tmp", "untitled",
+    "version",
+];
+
+/// Whether `name` is a clean file name for the printer: what is wrong with it, if not.
+pub fn check_file_name(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.len() > MAX_FILE_NAME {
+        return Err(format!("it must be 1 to {MAX_FILE_NAME} characters"));
+    }
+    let clean = |w: &str| {
+        !w.is_empty()
+            && w.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+    };
+    if !name.split('-').all(clean) {
+        return Err(
+            "use only lowercase letters and digits, words joined by single hyphens, no extension"
+                .into(),
+        );
+    }
+    let says_something = |w: &str| {
+        let version = w.strip_prefix('v').unwrap_or(w);
+        !version.chars().all(|c| c.is_ascii_digit()) && !EMPTY_WORDS.contains(&w)
+    };
+    if !name.split('-').any(says_something) {
+        return Err("it does not say what the part is".into());
+    }
+    Ok(())
+}
+
 impl PrintRequest {
-    /// The name the sliced file has on the printer. A person reads it on the printer's screen, so it starts with
-    /// the title; the end of the id keeps it unique and lets the server recognize a job started there.
+    /// The name the sliced file has on the printer. A person reads it on the printer's screen, and it lets the
+    /// server recognize a job started there.
     pub fn printer_file(&self) -> String {
+        if let Some(name) = &self.file_name {
+            return format!("{name}.gcode");
+        }
         let words: String = self
             .title
             .chars()
@@ -138,6 +181,7 @@ pub struct ScheduledStart {
 #[cfg(test)]
 mod tests {
     use super::PrintRequestState::*;
+    use super::check_file_name;
     #[test]
     fn nothing_skips_a_person() {
         // An agent-filed request can only reach `Approved` from `AwaitingReview`, and only `Approved` can be armed.
@@ -148,6 +192,30 @@ mod tests {
         assert!(
             Approved.can_become(Armed) && Armed.can_become(Running) && Running.can_become(Done)
         );
+    }
+    #[test]
+    fn file_names_are_short_plain_and_say_what_the_part_is() {
+        for ok in ["a8-front", "phone-stand", "hook", "a8-fit-test", "gear-20t"] {
+            assert_eq!(check_file_name(ok), Ok(()), "{ok}");
+        }
+        for bad in [
+            "",
+            "A8-front",
+            "a8 front",
+            "a8_front",
+            "a8--front",
+            "-a8",
+            "a8-front.gcode",
+            "../a8",
+            "h\u{e4}ken",
+            "part",
+            "v",
+            "final-v2",
+            "test-print-3",
+            "a8-race-front-module-only-ballast-pockets",
+        ] {
+            assert!(check_file_name(bad).is_err(), "{bad}");
+        }
     }
     #[test]
     fn terminal_states_are_final() {

@@ -327,7 +327,14 @@ impl OrcaSlicer {
                 WorkerError::Reported("OrcaSlicer wrote no G-code for the model".into())
             })?;
         // A missing picture does not make the print wrong, so it is a warning and not a failed slice.
-        if let Err(why) = thumbnail::embed(&mut gcode, &work.join("project.3mf"), &plan.machine) {
+        let project = work.join("project.3mf");
+        let (gcode, drawn) = tokio::task::spawn_blocking(move || {
+            let drawn = thumbnail::embed(&mut gcode, &project, &plan.machine);
+            (gcode, drawn)
+        })
+        .await
+        .map_err(|e| WorkerError::Crashed(format!("drawing the preview picture failed: {e}")))?;
+        if let Err(why) = drawn {
             tracing::warn!(%why, "the G-code has no preview picture");
             log.push_str(&format!(
                 "warning: the G-code has no preview picture: {why}\n"

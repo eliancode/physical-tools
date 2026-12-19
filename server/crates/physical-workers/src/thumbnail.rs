@@ -1,18 +1,18 @@
 //! The preview picture the printer shows for a file.
 //!
 //! The printer reads it from comment blocks at the top of the G-code. OrcaSlicer's GUI writes those blocks, its CLI
-//! does not: it only renders the plate into the project 3MF. This takes that render, scales it to the sizes the
-//! machine preset asks for (`thumbnails`) and writes the blocks the way the GUI does.
+//! does not. This draws the plate (see `render`) in the sizes the machine preset asks for (`thumbnails`) and writes the
+//! blocks the way the GUI does. A CC2 (fw 02.01.01.13) was seen to return such a picture for a file that has the block
+//! and an error for one that has not (method 1045, 2026-12-19).
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use image::ImageFormat;
-use image::imageops::FilterType;
-use std::io::{Cursor, Read};
+use std::io::Cursor;
 use std::path::Path;
 
-/// Where the project 3MF keeps the plate's render.
-const RENDER: &str = "Metadata/plate_1.png";
+use crate::render;
+
 /// Base64 characters per comment line, as Orca writes them.
 const LINE: usize = 78;
 /// The blocks go right after this line.
@@ -24,15 +24,12 @@ pub fn embed(gcode: &mut Vec<u8>, project: &Path, machine: &str) -> Result<(), S
     if sizes.is_empty() {
         return Ok(());
     }
-    let render = render(project)?;
-    let render = image::load_from_memory_with_format(&render, ImageFormat::Png)
-        .map_err(|e| format!("{RENDER} is not a PNG: {e}"))?;
+    let triangles = render::triangles(project)?;
 
     let mut blocks = String::new();
     for (width, height) in sizes {
         let mut png = Cursor::new(Vec::new());
-        render
-            .resize_exact(width, height, FilterType::Lanczos3)
+        render::draw(&triangles, width, height)
             .write_to(&mut png, ImageFormat::Png)
             .map_err(|e| format!("could not encode the picture: {e}"))?;
         blocks.push_str(&block(width, height, &STANDARD.encode(png.into_inner())));
@@ -77,20 +74,6 @@ fn sizes(machine: &str) -> Result<Vec<(u32, u32)>, String> {
     Ok(sizes)
 }
 
-fn render(project: &Path) -> Result<Vec<u8>, String> {
-    let file = std::fs::File::open(project).map_err(|e| format!("no project 3MF: {e}"))?;
-    let mut zip =
-        zip::ZipArchive::new(file).map_err(|e| format!("the project 3MF is unreadable: {e}"))?;
-    let mut entry = zip
-        .by_name(RENDER)
-        .map_err(|_| format!("OrcaSlicer rendered no {RENDER} (it needs a display)"))?;
-    let mut png = Vec::new();
-    entry
-        .read_to_end(&mut png)
-        .map_err(|e| format!("could not read {RENDER}: {e}"))?;
-    Ok(png)
-}
-
 fn block(width: u32, height: u32, data: &str) -> String {
     let mut out = format!(
         "\n; THUMBNAIL_BLOCK_START\n\n;\n; thumbnail begin {width}x{height} {}\n",
@@ -109,30 +92,16 @@ fn block(width: u32, height: u32, data: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
+    use crate::render::tests::project;
 
     const MACHINE: &str = r#"{"thumbnails": ["144x144"]}"#;
     const GCODE: &str = "; HEADER_BLOCK_START\n; HEADER_BLOCK_END\nG28\n";
 
-    fn project(dir: &Path, entry: &str) -> std::path::PathBuf {
-        let mut png = Cursor::new(Vec::new());
-        image::DynamicImage::new_rgba8(512, 512)
-            .write_to(&mut png, ImageFormat::Png)
-            .unwrap();
-        let path = dir.join("project.3mf");
-        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
-        zip.start_file(entry, zip::write::SimpleFileOptions::default())
-            .unwrap();
-        zip.write_all(&png.into_inner()).unwrap();
-        zip.finish().unwrap();
-        path
-    }
-
     #[test]
-    fn the_render_lands_after_the_header_at_the_preset_size() {
+    fn the_picture_lands_after_the_header_at_the_preset_size() {
         let dir = tempfile::tempdir().unwrap();
         let mut gcode = GCODE.as_bytes().to_vec();
-        embed(&mut gcode, &project(dir.path(), RENDER), MACHINE).unwrap();
+        embed(&mut gcode, &project(dir.path()), MACHINE).unwrap();
         let text = String::from_utf8(gcode).unwrap();
 
         let (head, rest) = text.split_once("; thumbnail begin 144x144 ").unwrap();
@@ -150,12 +119,13 @@ mod tests {
     }
 
     #[test]
-    fn without_a_render_the_gcode_is_left_alone() {
+    fn without_a_mesh_the_gcode_is_left_alone() {
         let dir = tempfile::tempdir().unwrap();
         let mut gcode = GCODE.as_bytes().to_vec();
-        let project = project(dir.path(), "Metadata/other.png");
+        let project = dir.path().join("project.3mf");
+        std::fs::write(&project, "not a zip").unwrap();
         let err = embed(&mut gcode, &project, MACHINE).unwrap_err();
-        assert!(err.contains(RENDER), "{err}");
+        assert!(err.contains("unreadable"), "{err}");
         assert_eq!(gcode, GCODE.as_bytes());
     }
 

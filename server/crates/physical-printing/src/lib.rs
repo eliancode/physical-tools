@@ -72,6 +72,8 @@ pub enum PrintError {
 pub struct NewPrintRequest {
     pub device_id: DeviceId,
     pub title: String,
+    /// What to call the file on the printer, without `.gcode`. A number is added when the printer has one so named.
+    pub file_name: String,
     pub note: String,
     pub model: Option<BlobRef>,
     pub gcode: BlobRef,

@@ -509,6 +509,56 @@ async fn real_orca_slices_every_printer_and_passes_gcode_checks() {
     );
 }
 
+/// The server is a background service without a display, and Orca renders no picture then.
+/// Set `PREVIEW_STL` to draw another model and `PREVIEW_OUT` to keep the picture.
+#[tokio::test]
+#[ignore]
+async fn real_orca_gcode_has_a_preview_picture() {
+    let blobs = Arc::new(MemBlobs::new());
+    let work = tempfile::tempdir().unwrap();
+    let slicer = OrcaSlicer::new(
+        blobs.clone(),
+        OrcaConfig {
+            work_root: work.path().to_path_buf(),
+            ..OrcaConfig::default()
+        },
+    );
+    let stl = std::env::var_os("PREVIEW_STL").map_or_else(cube_stl, |p| std::fs::read(p).unwrap());
+    let model = blobs
+        .put(Bytes::from(stl), Some("part.stl".into()), None)
+        .await
+        .unwrap();
+    let result = slicer
+        .slice(SliceRequest {
+            model,
+            preset_family: "elegoo-cc2".into(),
+            material: "PLA".into(),
+            quality: Quality::Standard,
+            supports: true,
+            overrides: BTreeMap::new(),
+        })
+        .await
+        .unwrap();
+    let gcode = blobs.text(&result.gcode);
+    let (_, rest) = gcode
+        .split_once("; thumbnail begin 144x144 ")
+        .unwrap_or_else(|| panic!("{}", result.log));
+    let (block, _) = rest.split_once("; thumbnail end").unwrap();
+    let data: String = block
+        .lines()
+        .skip(1)
+        .map(|l| l.trim_start_matches("; "))
+        .collect();
+    use base64::Engine;
+    let png = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .unwrap();
+    assert!(png.starts_with(b"\x89PNG"));
+    if let Some(out) = std::env::var_os("PREVIEW_OUT") {
+        std::fs::write(out, png).unwrap();
+    }
+}
+
 /// Real OrcaSlicer end-to-end check across all 8 materials and multiple qualities on representative printers.
 #[tokio::test]
 #[ignore]

@@ -24,6 +24,8 @@ It is short on purpose: only what an agent needs.
 - **Default layout.** `cad/<part>/<part>.py` (build123d source, named dimensions at the top, millimetres, the final
   shape assigned to `result`), the exported `.step` and `.stl`, and a `README.md` that is the part's log. G-code is not
   committed; the log references a print by its request id.
+- **Clean names.** A part is named by what it is, in few words (`a8-front`), because the person reads the name on the
+  printer's screen. `file_print_request` takes it as `file_name` and refuses a long, vague or untidy one.
 - **Leave traces.** The next agent has none of your context, so each part's log records requirements, every
   measurement and where it came from, each decision with its reason, and each print. The traces go next to the part
   and link into the project's normal docs instead of living in a separate system.

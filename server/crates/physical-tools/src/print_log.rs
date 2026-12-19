@@ -276,6 +276,7 @@ mod tests {
             id: PrintRequestId::from(id),
             device_id: DeviceId::from("dev_cc2"),
             title: title.into(),
+            file_name: None,
             note: String::new(),
             model: None,
             gcode: BlobRef {

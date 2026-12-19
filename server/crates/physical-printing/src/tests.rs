@@ -1235,8 +1235,30 @@ async fn a_file_nobody_approved_is_never_taken_for_a_request() {
     assert_eq!(state_of(&rig, &r.id).await, AwaitingReview);
 }
 
+#[tokio::test]
+async fn a_file_name_stays_clean_and_is_numbered_only_when_taken() {
+    let rig = Rig::new().await;
+    let names = ["bracket.gcode", "bracket-2.gcode", "bracket-3.gcode"];
+
+    // Never approved, so never on the printer: the name is free again.
+    let withdrawn = rig.file().await;
+    assert_eq!(withdrawn.printer_file(), names[0]);
+    rig.mgr.cancel(&withdrawn.id, Actor::Agent).await.unwrap();
+
+    let a = rig.file_approved().await;
+    assert_eq!(a.printer_file(), names[0]);
+    let b = rig.file().await;
+    assert_eq!(b.printer_file(), names[1]);
+
+    // Once approved its file may be on the printer, so the name stays taken, also after a restart.
+    rig.mgr.cancel(&a.id, Actor::Person).await.unwrap();
+    let new = rig.new_request().await;
+    let c = rig.reopen().await.file_request(new).await.unwrap();
+    assert_eq!(c.printer_file(), names[2]);
+}
+
 #[test]
-fn the_printer_file_name_reads_like_the_title_and_stays_unique() {
+fn a_request_filed_without_a_file_name_keeps_its_old_one() {
     let name = |title: &str, id: &str| {
         let mut r: physical_types::printing::PrintRequest = serde_json::from_value(serde_json::json!({
             "id": id, "device_id": "d", "title": title, "note": "", "model": null,

@@ -235,6 +235,7 @@ impl PrintService for FakePrintService {
             id: PrintRequestId::new(),
             device_id: new.device_id,
             title: new.title,
+            file_name: Some(new.file_name),
             note: new.note,
             model: new.model,
             gcode: new.gcode,
@@ -649,6 +650,7 @@ impl Fixture {
             id: PrintRequestId::new(),
             device_id: DeviceId::from(device),
             title: format!("Seeded on {device}"),
+            file_name: None,
             note: "seeded for a test".into(),
             model: None,
             gcode: BlobRef {
@@ -747,7 +749,7 @@ pub fn sample_input(f: &Fixture, tool: &str) -> serde_json::Value {
             "quality": "standard", "supports": false
         }),
         "file_print_request" => json!({
-            "device_id": "dev_one", "title": "Part", "note": "A test part",
+            "device_id": "dev_one", "title": "Part", "file_name": "bracket", "note": "A test part",
             "gcode_path": at("part.gcode"), "material": "PLA", "preset_family": "elegoo-cc2"
         }),
         "cad_build" => json!({"source": at("part.py")}),
