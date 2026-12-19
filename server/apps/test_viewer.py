@@ -464,8 +464,10 @@ class Viewer(unittest.TestCase):
 
     def test_a_queued_print_is_removed_on_its_own_card(self):
         job = self.snapshot["queue"][0]
-        self.snapshot["request"] = {**job, "state": "approved"}
+        self.snapshot["request"] = {**job, "state": "queued"}
         self.result("model", [{"positions": [0, 0, 0, 3, 0, 0, 0, 3, 0]}], name="Knob", request_id="1")
+        expect(self.app.locator("#status")).to_have_text("Queued")
+        expect(self.app.get_by_role("button", name="Print\u2026 Knob")).to_be_visible()
         self.app.get_by_role("button", name="Remove from queue: Knob").click()
         self.snapshot["queue"].pop(0)
         self.snapshot["request"]["state"] = "cancelled"

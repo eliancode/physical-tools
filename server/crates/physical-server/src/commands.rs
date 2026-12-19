@@ -96,7 +96,7 @@ fn print_health(ok: bool, h: &Health) {
             .unwrap_or_else(|| "unknown".into())
     );
     println!(
-        "        Print queue    {} awaiting review",
+        "        Print queue    {} waiting",
         h.print_requests_waiting
     );
     if h.devices.is_empty() {

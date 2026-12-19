@@ -73,15 +73,15 @@ build time), so the checks and the slicer agree about the machine.
 
 ## Print requests
 
-The state machine of a print request. The planning tools take a request as far as `awaiting_review`; only
-`queue_print` and `start_print`, which need the gated capability, go further.
+The state machine of a print request: `drafted → queued → armed → running → done`, ending in `failed` or `cancelled`.
 
-`drafted → awaiting_review → approved → armed → running → done`, ending in `failed`, `declined`, `cancelled` or
-`expired`.
+There is one queue and one decision. `file_print_request` puts a print at the end of the queue by itself, and it stays
+there until a person starts it or it is taken out. Only `start_print`, which needs the gated capability, goes further: it
+starts exactly that request, now or at `not_before`, and a person approves the call in their harness; see
+[safety.md](safety.md). The server refuses to start a request whose G-code changed since it was filed.
 
-`queue_print` approves a filed request: it joins the end of its printer's queue. `start_print` approves it if needed
-and starts exactly that request, now or at `not_before`. Both are calls a person approves in their harness; see
-[safety.md](safety.md). The server refuses to start a request whose G-code changed since it was reviewed.
+Until 2026-12-19 a filed request first waited outside the queue for an approval. The event log still has those states:
+`awaiting_review` and `approved` are read as `queued`, and old requests may have ended `declined` or `expired`.
 
 The person reorders the queue on the queue card, or asks an agent to (`reorder_queue`). Both can also take a waiting
 print out (`remove_from_queue`): it ends `cancelled`. Threads whose prints moved or were removed are told: see [agents.md](agents.md#calling-the-agent-back-when-a-print-ends).

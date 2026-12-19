@@ -42,22 +42,16 @@ async fn state_of(rig: &Rig, id: &PrintRequestId) -> PrintRequestState {
 // ---- filing ---------------------------------------------------------------------------------------------------
 
 #[tokio::test]
-async fn happy_path_files_approves_starts_and_finishes() {
+async fn happy_path_files_starts_and_finishes() {
     let rig = Rig::new().await;
     let p = rig.printer().clone();
     let spool = rig.spool("PLA", 1000.0).await;
     rig.mgr.load_spool(&spool.id, Some(p.id())).await.unwrap();
 
     let r = rig.file().await;
-    assert_eq!(r.state, AwaitingReview);
+    assert_eq!(r.state, Queued);
     // The size comes from the G-code's extruding moves.
     assert_eq!(r.summary.size_mm, Some([80.0, 80.0, 23.8]));
-    let q = rig.mgr.queue().await.unwrap();
-    assert!(q.queue.is_empty());
-    assert_eq!(q.awaiting_review.len(), 1);
-
-    let r = rig.mgr.approve(&r.id).await.unwrap();
-    assert_eq!(r.state, Approved);
     assert_eq!(rig.mgr.queue().await.unwrap().queue[0].id, r.id);
 
     let started = rig.mgr.start_next(&p.id(), true, true, true).await.unwrap();
@@ -82,8 +76,7 @@ async fn happy_path_files_approves_starts_and_finishes() {
     assert_eq!(
         actors,
         vec![
-            (AwaitingReview, run),
-            (Approved, Actor::Person),
+            (Queued, run),
             (Armed, Actor::Person),
             (Running, Actor::System),
             (Done, Actor::System),
@@ -182,80 +175,63 @@ async fn named_spool_must_match_and_have_enough() {
     assert_eq!(r.spool_id, Some(good.id));
 }
 
-// ---- review ---------------------------------------------------------------------------------------------------
+// ---- filing and starting --------------------------------------------------------------------------------------
 
 #[tokio::test]
-async fn only_the_person_moves_a_request_out_of_review() {
+async fn filing_only_queues_and_an_agent_can_only_take_out_what_waits() {
     let rig = Rig::new().await;
-    let p = rig.printer().id();
-    let r = rig.file().await;
-
-    // Not approved yet: nothing to start.
-    not_found(rig.mgr.start_next(&p, true, true, false).await);
-
-    let d = rig.file().await;
-    let d = rig
-        .mgr
-        .decline(&d.id, Some("too big".into()))
-        .await
-        .unwrap();
-    assert_eq!((d.state, d.reason.as_deref()), (Declined, Some("too big")));
-    refused(rig.mgr.approve(&d.id).await);
-
-    let c = rig.file().await;
-    assert_eq!(
-        rig.mgr.cancel(&c.id, Actor::Person).await.unwrap().state,
-        Cancelled
-    );
-
-    rig.mgr.approve(&r.id).await.unwrap();
-    refused(rig.mgr.approve(&r.id).await);
-    refused(rig.mgr.decline(&r.id, None).await);
-    not_found(rig.mgr.approve(&PrintRequestId::new()).await);
-}
-
-#[tokio::test]
-async fn agent_port_files_and_withdraws_only_unreviewed_requests() {
-    let rig = Rig::new().await;
+    let p = rig.printer().clone();
     let port = AgentPrintPort::new(rig.mgr.clone());
 
-    let r = port.file_request(rig.new_request().await).await.unwrap();
-    assert_eq!(r.state, AwaitingReview);
+    let a = port.file_request(rig.new_request().await).await.unwrap();
+    let b = port.file_request(rig.new_request().await).await.unwrap();
+    let q = port.queue().await.unwrap();
+    let ids: Vec<_> = q.queue.iter().map(|r| &r.id).collect();
+    assert_eq!(ids, [&a.id, &b.id], "one queue, in filing order");
 
-    // Already approved by a person: the agent may not withdraw it.
-    let approved = port.file_request(rig.new_request().await).await.unwrap();
-    rig.mgr.approve(&approved.id).await.unwrap();
-    refused(port.withdraw(&approved.id).await);
+    // Being in the queue starts nothing: no tick does, and no start without the person's two confirmations.
+    rig.mgr.start_due(in_ms(HOUR)).await;
+    refused(rig.mgr.start_next(&p.id(), false, true, false).await);
+    refused(rig.mgr.start_request(&a.id, true, false, false).await);
+    assert!(p.starts.lock().unwrap().is_empty());
 
-    let w = port.withdraw(&r.id).await.unwrap();
-    assert_eq!(w.state, Cancelled);
-    assert!(matches!(
-        moves(&rig.store).last(),
-        Some((Cancelled, Actor::Agent))
-    ));
+    rig.mgr
+        .start_next(&p.id(), true, true, false)
+        .await
+        .unwrap();
+    refused(port.withdraw(&a.id).await);
+    refused(rig.mgr.cancel(&a.id, Actor::Agent).await);
+    assert_eq!(port.withdraw(&b.id).await.unwrap().state, Cancelled);
+    assert_eq!(moves(&rig.store).last(), Some(&(Cancelled, Actor::Agent)));
 }
 
 #[tokio::test]
-async fn expire_stale_expires_only_old_unanswered_requests() {
+async fn a_log_with_the_old_approval_step_opens_as_one_queue() {
     let rig = Rig::new().await;
-    let old = rig.file().await;
-    let approved = rig.file_approved().await;
-    let max_age = crate::DEFAULT_REVIEW_MAX_AGE;
+    let filed = rig.file().await;
+    let approved = rig.file().await;
+    let declined = rig.file().await;
+    let log = |id: &PrintRequestId, to: &str| {
+        let event: Event = serde_json::from_value(serde_json::json!({
+            "type": "print_request_moved", "request_id": id, "to": to, "reason": null, "by": {"kind": "person"}
+        }))
+        .unwrap();
+        let stream = StreamId::PrintRequest(id.clone());
+        let store = rig.store.clone();
+        async move {
+            physical_store::EventStore::append(store.as_ref(), &stream, vec![event])
+                .await
+                .unwrap()
+        }
+    };
+    log(&filed.id, "awaiting_review").await;
+    log(&approved.id, "awaiting_review").await;
+    log(&approved.id, "approved").await;
+    log(&declined.id, "declined").await;
 
-    assert!(
-        rig.mgr
-            .expire_stale(Ts::now(), max_age)
-            .await
-            .unwrap()
-            .is_empty()
-    );
-    let later = Ts(old.updated.0 + max_age.as_millis() as i64 + 1);
-    let expired = rig.mgr.expire_stale(later, max_age).await.unwrap();
-    assert_eq!(expired, vec![old.id.clone()]);
-    let old = rig.mgr.get(&old.id).await.unwrap();
-    assert_eq!(old.state, Expired);
-    assert!(old.reason.unwrap().contains("24 h"));
-    assert_eq!(state_of(&rig, &approved.id).await, Approved);
+    let queue = rig.reopen().await.queue().await.unwrap().queue;
+    let ids: Vec<_> = queue.iter().map(|r| &r.id).collect();
+    assert_eq!(ids, [&filed.id, &approved.id]);
 }
 
 // ---- queue ----------------------------------------------------------------------------------------------------
@@ -263,9 +239,8 @@ async fn expire_stale_expires_only_old_unanswered_requests() {
 #[tokio::test]
 async fn removing_takes_out_only_what_waits_in_the_queue() {
     let rig = Rig::new().await;
-    let a = rig.file_approved().await;
-    let b = rig.file_approved().await;
-    let waiting = rig.file().await;
+    let a = rig.file().await;
+    let b = rig.file().await;
     schedule(&rig, &b.id).await;
 
     let removed = rig
@@ -283,7 +258,7 @@ async fn removing_takes_out_only_what_waits_in_the_queue() {
         .start_request(&a.id, true, true, false)
         .await
         .unwrap();
-    for id in [&a.id, &b.id, &waiting.id] {
+    for id in [&a.id, &b.id] {
         let before = state_of(&rig, id).await;
         for by in [Actor::Agent, Actor::Person] {
             refused(rig.mgr.remove_from_queue(id, by).await);
@@ -298,12 +273,13 @@ async fn removing_takes_out_only_what_waits_in_the_queue() {
 }
 
 #[tokio::test]
-async fn reorder_takes_only_a_permutation_of_the_approved() {
+async fn reorder_takes_only_a_permutation_of_the_queue() {
     let rig = Rig::new().await;
-    let a = rig.file_approved().await;
-    let b = rig.file_approved().await;
-    let c = rig.file_approved().await;
-    let waiting = rig.file().await;
+    let a = rig.file().await;
+    let b = rig.file().await;
+    let c = rig.file().await;
+    let gone = rig.file().await;
+    rig.mgr.cancel(&gone.id, Actor::Person).await.unwrap();
 
     refused(rig.mgr.reorder(vec![a.id.clone(), b.id.clone()]).await);
     refused(
@@ -312,7 +288,7 @@ async fn reorder_takes_only_a_permutation_of_the_approved() {
                 a.id.clone(),
                 b.id.clone(),
                 c.id.clone(),
-                waiting.id.clone(),
+                gone.id.clone(),
             ])
             .await,
     );
@@ -329,7 +305,6 @@ async fn reorder_takes_only_a_permutation_of_the_approved() {
     let q = rig.mgr.queue().await.unwrap();
     let ids: Vec<_> = q.queue.iter().map(|r| r.id.clone()).collect();
     assert_eq!(ids, vec![c.id.clone(), a.id.clone(), b.id.clone()]);
-    assert_eq!(q.awaiting_review[0].id, waiting.id);
 
     // The new order decides what prints next, and it survives a restart.
     let started = rig
@@ -355,19 +330,19 @@ async fn reorder_takes_only_a_permutation_of_the_approved() {
 #[tokio::test]
 async fn start_refuses_without_both_confirmations() {
     let rig = Rig::new().await;
-    let r = rig.file_approved().await;
+    let r = rig.file().await;
     let p = rig.printer().id();
     refused(rig.mgr.start_next(&p, false, true, false).await);
     refused(rig.mgr.start_next(&p, true, false, false).await);
     refused(rig.mgr.start_next(&p, false, false, false).await);
-    assert_eq!(state_of(&rig, &r.id).await, Approved);
+    assert_eq!(state_of(&rig, &r.id).await, Queued);
     assert!(rig.printer().uploads.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
 async fn start_refuses_a_busy_or_unknown_printer() {
     let rig = Rig::new().await;
-    let r = rig.file_approved().await;
+    let r = rig.file().await;
     not_found(
         rig.mgr
             .start_next(&DeviceId::new(), true, true, false)
@@ -386,14 +361,14 @@ async fn start_refuses_a_busy_or_unknown_printer() {
                 .await,
         );
     }
-    assert_eq!(state_of(&rig, &r.id).await, Approved);
+    assert_eq!(state_of(&rig, &r.id).await, Queued);
 }
 
 #[tokio::test]
 async fn one_job_per_printer_and_requests_go_to_their_own_printer() {
     let rig = Rig::with(test_config(), 2).await;
     let first = rig.running().await;
-    let second = rig.file_approved().await;
+    let second = rig.file().await;
     // The fake still reports Idle, but the manager knows a job is running there.
     let msg = refused(
         rig.mgr
@@ -401,7 +376,7 @@ async fn one_job_per_printer_and_requests_go_to_their_own_printer() {
             .await,
     );
     assert!(msg.contains(first.id.as_str()), "{msg}");
-    assert_eq!(state_of(&rig, &second.id).await, Approved);
+    assert_eq!(state_of(&rig, &second.id).await, Queued);
 
     // Nothing is queued for the second printer.
     not_found(
@@ -411,7 +386,6 @@ async fn one_job_per_printer_and_requests_go_to_their_own_printer() {
     );
     let other = rig.new_request_for(1).await;
     let other = rig.mgr.file_request(other).await.unwrap();
-    rig.mgr.approve(&other.id).await.unwrap();
     let s = rig
         .mgr
         .start_next(&rig.printers[1].id(), true, true, false)
@@ -423,7 +397,7 @@ async fn one_job_per_printer_and_requests_go_to_their_own_printer() {
 #[tokio::test]
 async fn changed_gcode_is_refused_at_start() {
     let rig = Rig::new().await;
-    let r = rig.file_approved().await;
+    let r = rig.file().await;
     rig.blobs
         .tamper(&r.gcode.sha256, b"G1 X999 ; not what was reviewed\n");
     let msg = refused(
@@ -432,14 +406,14 @@ async fn changed_gcode_is_refused_at_start() {
             .await,
     );
     assert!(msg.contains("SHA-256"), "{msg}");
-    assert_eq!(state_of(&rig, &r.id).await, Approved);
+    assert_eq!(state_of(&rig, &r.id).await, Queued);
     assert!(rig.printer().uploads.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
 async fn failed_upload_ends_failed_not_armed() {
     let rig = Rig::new().await;
-    let r = rig.file_approved().await;
+    let r = rig.file().await;
     rig.printer().fail_upload.store(true, Ordering::SeqCst);
     let e = rig
         .mgr
@@ -455,7 +429,7 @@ async fn failed_upload_ends_failed_not_armed() {
 #[tokio::test]
 async fn failed_start_ends_failed() {
     let rig = Rig::new().await;
-    let r = rig.file_approved().await;
+    let r = rig.file().await;
     rig.printer().fail_start.store(true, Ordering::SeqCst);
     assert!(
         rig.mgr
@@ -472,7 +446,7 @@ async fn failed_start_ends_failed() {
 #[tokio::test]
 async fn cancel_during_upload_starts_nothing() {
     let rig = Rig::new().await;
-    let r = rig.file_approved().await;
+    let r = rig.file().await;
     let p = rig.printer().clone();
     p.hold_upload.store(true, Ordering::SeqCst);
     let mgr = rig.mgr.clone();
@@ -491,7 +465,7 @@ async fn cancel_during_upload_starts_nothing() {
 async fn a_printer_taken_during_upload_is_not_sent_a_start() {
     for finished_before_upload in [false, true] {
         let rig = Rig::new().await;
-        let r = rig.file_approved().await;
+        let r = rig.file().await;
         let p = rig.printer();
         p.hold_upload.store(true, Ordering::SeqCst);
         let mgr = rig.mgr.clone();
@@ -543,13 +517,13 @@ async fn start_refuses_when_the_wrong_spool_is_loaded() {
         .load_spool(&petg.id, Some(rig.printer().id()))
         .await
         .unwrap();
-    let r = rig.file_approved().await;
+    let r = rig.file().await;
     refused(
         rig.mgr
             .start_next(&rig.printer().id(), true, true, false)
             .await,
     );
-    assert_eq!(state_of(&rig, &r.id).await, Approved);
+    assert_eq!(state_of(&rig, &r.id).await, Queued);
 }
 
 #[tokio::test]
@@ -562,7 +536,6 @@ async fn an_earlier_print_can_leave_too_little_on_the_named_spool() {
     let mut new = rig.new_request().await;
     new.spool_id = Some(spool.id);
     let next = rig.mgr.file_request(new).await.unwrap();
-    rig.mgr.approve(&next.id).await.unwrap();
     rig.mgr
         .observe_status(p.set(PrinterState::Finished, Some(1.0)), Ts::now())
         .await
@@ -576,7 +549,7 @@ async fn an_earlier_print_can_leave_too_little_on_the_named_spool() {
             .schedule_start(&next.id, in_ms(HOUR), true, true, false)
             .await,
     );
-    assert_eq!(state_of(&rig, &next.id).await, Approved);
+    assert_eq!(state_of(&rig, &next.id).await, Queued);
     assert_eq!(p.uploads.lock().unwrap().len(), 1);
 }
 
@@ -594,15 +567,15 @@ async fn reopening_replays_to_identical_state() {
         .observe_status(p.set(PrinterState::Finished, Some(1.0)), Ts::now())
         .await
         .unwrap();
-    let a = rig.file_approved().await;
-    let b = rig.file_approved().await;
+    let a = rig.file().await;
+    let b = rig.file().await;
     rig.mgr
         .reorder(vec![b.id.clone(), a.id.clone()])
         .await
         .unwrap();
-    let declined = rig.file().await;
+    let removed = rig.file().await;
     rig.mgr
-        .decline(&declined.id, Some("no".into()))
+        .remove_from_queue(&removed.id, Actor::Person)
         .await
         .unwrap();
     rig.file().await;
@@ -625,7 +598,7 @@ async fn reopening_replays_to_identical_state() {
 #[tokio::test]
 async fn a_request_armed_at_shutdown_is_failed_on_open() {
     let rig = Rig::new().await;
-    let r = rig.file_approved().await;
+    let r = rig.file().await;
     use physical_store::EventStore;
     rig.store
         .append(
@@ -958,8 +931,8 @@ async fn add_spool_validates_input() {
 async fn availability_reports_next_and_queued() {
     let rig = Rig::new().await;
     let p = rig.printer().id();
-    let a = rig.file_approved().await;
-    rig.file_approved().await;
+    let a = rig.file().await;
+    rig.file().await;
     let av = rig.mgr.device_availability(&p).await.unwrap();
     assert!(av.available);
     assert_eq!(av.queued, 2);
@@ -999,7 +972,7 @@ async fn printing_file(rig: &Rig, file: &str) {
 #[tokio::test]
 async fn a_scheduled_start_waits_for_its_time_and_survives_a_restart() {
     let rig = Rig::new().await;
-    let r = rig.file_approved().await;
+    let r = rig.file().await;
     let at = schedule(&rig, &r.id).await;
     let mgr = rig.reopen().await;
     assert_eq!(mgr.queue().await.unwrap().scheduled[0].at, at);
@@ -1014,7 +987,7 @@ async fn a_scheduled_start_waits_for_its_time_and_survives_a_restart() {
 #[tokio::test]
 async fn disabling_queue_automation_calls_off_saved_starts_without_losing_the_queue() {
     let mut rig = Rig::new().await;
-    let r = rig.file_approved().await;
+    let r = rig.file().await;
     let at = schedule(&rig, &r.id).await;
     rig.config.queue_automation = false;
     let disabled = rig.reopen().await;
@@ -1033,18 +1006,18 @@ async fn disabling_queue_automation_calls_off_saved_starts_without_losing_the_qu
 #[tokio::test]
 async fn a_scheduled_start_takes_the_request_that_was_confirmed() {
     let rig = Rig::new().await;
-    let first = rig.file_approved().await;
-    let second = rig.file_approved().await;
+    let first = rig.file().await;
+    let second = rig.file().await;
     let at = schedule(&rig, &second.id).await;
     rig.mgr.start_due(at).await;
     assert_eq!(state_of(&rig, &second.id).await, Running);
-    assert_eq!(state_of(&rig, &first.id).await, Approved);
+    assert_eq!(state_of(&rig, &first.id).await, Queued);
 }
 
 #[tokio::test]
 async fn a_scheduled_start_needs_the_words_a_future_time_and_a_free_bed() {
     let rig = Rig::new().await;
-    let r = rig.file_approved().await;
+    let r = rig.file().await;
     let later = in_ms(HOUR);
     refused(
         rig.mgr
@@ -1074,12 +1047,12 @@ async fn a_scheduled_start_needs_the_words_a_future_time_and_a_free_bed() {
 #[tokio::test]
 async fn a_scheduled_start_is_dropped_when_the_bed_is_used_first() {
     let rig = Rig::new().await;
-    let r = rig.file_approved().await;
+    let r = rig.file().await;
     schedule(&rig, &r.id).await;
     let uses = rig.mgr.bed_uses(&rig.printer().id());
     printing_file(&rig, "something-from-the-usb-stick.gcode").await;
     assert_eq!(scheduled(&rig).await, 0);
-    assert_eq!(state_of(&rig, &r.id).await, Approved);
+    assert_eq!(state_of(&rig, &r.id).await, Queued);
     assert_eq!(rig.mgr.bed_uses(&rig.printer().id()), uses + 1);
     // The same job going on is the same use of the bed.
     printing_file(&rig, "something-from-the-usb-stick.gcode").await;
@@ -1090,7 +1063,7 @@ async fn a_scheduled_start_is_dropped_when_the_bed_is_used_first() {
 async fn a_job_seen_only_by_the_queue_invalidates_the_scheduled_start() {
     for during_staging in [false, true] {
         let rig = Rig::new().await;
-        let r = rig.file_approved().await;
+        let r = rig.file().await;
         let at = schedule(&rig, &r.id).await;
         // No watcher tick between this poll and the next: the bed is no longer known clear.
         rig.printer().set(PrinterState::Printing, Some(0.9));
@@ -1103,15 +1076,15 @@ async fn a_job_seen_only_by_the_queue_invalidates_the_scheduled_start() {
         rig.mgr.start_due(Ts(at.0 + 5_000)).await;
         assert!(rig.printer().starts.lock().unwrap().is_empty());
         assert_eq!(scheduled(&rig).await, 0);
-        assert_eq!(state_of(&rig, &r.id).await, Approved);
+        assert_eq!(state_of(&rig, &r.id).await, Queued);
     }
 }
 
 #[tokio::test]
 async fn a_scheduled_start_is_dropped_when_another_print_is_started_or_the_request_goes() {
     let rig = Rig::new().await;
-    let first = rig.file_approved().await;
-    let second = rig.file_approved().await;
+    let first = rig.file().await;
+    let second = rig.file().await;
     schedule(&rig, &second.id).await;
     rig.mgr
         .start_request(&first.id, true, true, false)
@@ -1134,7 +1107,7 @@ async fn a_scheduled_start_is_dropped_when_another_print_is_started_or_the_reque
 #[tokio::test]
 async fn a_scheduled_start_far_past_its_time_is_dropped_not_started() {
     let rig = Rig::new().await;
-    let r = rig.file_approved().await;
+    let r = rig.file().await;
     let at = schedule(&rig, &r.id).await;
     rig.printer().set(PrinterState::Offline, None);
     rig.mgr.start_due(at).await;
@@ -1146,16 +1119,15 @@ async fn a_scheduled_start_far_past_its_time_is_dropped_not_started() {
     rig.printer().set(PrinterState::Idle, None);
     rig.mgr.start_due(Ts(at.0 + HOUR)).await;
     assert_eq!(scheduled(&rig).await, 0);
-    assert_eq!(state_of(&rig, &r.id).await, Approved);
+    assert_eq!(state_of(&rig, &r.id).await, Queued);
     assert!(rig.printer().starts.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
 async fn queued_files_are_put_on_the_free_printer_once() {
     let rig = Rig::new().await;
-    let a = rig.file_approved().await;
-    let b = rig.file_approved().await;
-    let _waiting = rig.file().await;
+    let a = rig.file().await;
+    let b = rig.file().await;
     rig.printer().set(PrinterState::Printing, Some(0.5));
     rig.mgr.stage_queue().await;
     assert!(rig.printer().uploads.lock().unwrap().is_empty());
@@ -1180,9 +1152,9 @@ async fn queued_files_are_put_on_the_free_printer_once() {
 async fn staging_rechecks_the_queue_and_printer_between_files() {
     for printer_taken in [false, true] {
         let rig = Rig::new().await;
-        let a = rig.file_approved().await;
-        let b = rig.file_approved().await;
-        let c = rig.file_approved().await;
+        let a = rig.file().await;
+        let b = rig.file().await;
+        let c = rig.file().await;
         let p = rig.printer();
         p.hold_upload.store(true, Ordering::SeqCst);
         let mgr = rig.mgr.clone();
@@ -1209,11 +1181,11 @@ async fn staging_rechecks_the_queue_and_printer_between_files() {
 #[tokio::test]
 async fn a_queued_file_started_on_the_printer_runs_as_that_request() {
     let rig = Rig::new().await;
-    let a = rig.file_approved().await;
-    let b = rig.file_approved().await;
+    let a = rig.file().await;
+    let b = rig.file().await;
     printing_file(&rig, &b.printer_file()).await;
     assert_eq!(state_of(&rig, &b.id).await, Running);
-    assert_eq!(state_of(&rig, &a.id).await, Approved);
+    assert_eq!(state_of(&rig, &a.id).await, Queued);
     assert!(moves(&rig.store).contains(&(Armed, Actor::Person)));
     assert!(rig.printer().starts.lock().unwrap().is_empty());
 
@@ -1228,29 +1200,16 @@ async fn a_queued_file_started_on_the_printer_runs_as_that_request() {
 }
 
 #[tokio::test]
-async fn a_file_nobody_approved_is_never_taken_for_a_request() {
-    let rig = Rig::new().await;
-    let r = rig.file().await;
-    printing_file(&rig, &r.printer_file()).await;
-    assert_eq!(state_of(&rig, &r.id).await, AwaitingReview);
-}
-
-#[tokio::test]
 async fn a_file_name_stays_clean_and_is_numbered_only_when_taken() {
     let rig = Rig::new().await;
     let names = ["bracket.gcode", "bracket-2.gcode", "bracket-3.gcode"];
 
-    // Never approved, so never on the printer: the name is free again.
-    let withdrawn = rig.file().await;
-    assert_eq!(withdrawn.printer_file(), names[0]);
-    rig.mgr.cancel(&withdrawn.id, Actor::Agent).await.unwrap();
-
-    let a = rig.file_approved().await;
+    let a = rig.file().await;
     assert_eq!(a.printer_file(), names[0]);
     let b = rig.file().await;
     assert_eq!(b.printer_file(), names[1]);
 
-    // Once approved its file may be on the printer, so the name stays taken, also after a restart.
+    // Once queued its file may be on the printer, so the name stays taken, also after a restart.
     rig.mgr.cancel(&a.id, Actor::Person).await.unwrap();
     let new = rig.new_request().await;
     let c = rig.reopen().await.file_request(new).await.unwrap();
@@ -1282,8 +1241,8 @@ fn a_request_filed_without_a_file_name_keeps_its_old_one() {
 #[tokio::test]
 async fn stale_start_blocked_reason_is_cleared_for_a_new_schedule() {
     let rig = Rig::new().await;
-    let a = rig.file_approved().await;
-    let b = rig.file_approved().await;
+    let a = rig.file().await;
+    let b = rig.file().await;
     let at1 = schedule(&rig, &a.id).await;
     rig.printer().set(PrinterState::Offline, None);
     rig.mgr.start_due(at1).await;

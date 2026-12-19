@@ -1,6 +1,6 @@
 //! Calling the agent back when its print moves in the queue or ends.
 //!
-//! `queue_print` and `start_print` register the thread the agent runs in. When the request ends, this sends that
+//! `file_print_request` and `start_print` register the thread the agent runs in. When the request ends, this sends that
 //! thread one message through T3 Code's own CLI (`t3 thread send <thread> <message>`): an idle thread starts a turn with it, a busy
 //! thread gets it as its next turn. Nothing is interrupted.
 //!
@@ -563,7 +563,6 @@ mod tests {
         let (n, rec, printing, _d) = setup();
         for (remover, told) in [("thread-1", 0), ("thread-2", 1)] {
             let id = running(&printing);
-            printing.approve(&id).await.unwrap();
             n.register(&id, "thread-1").unwrap();
             n.forget(&id, Some(remover));
             printing.remove_from_queue(&id, Actor::Agent).await.unwrap();
@@ -597,8 +596,6 @@ mod tests {
     async fn swapped(n: &Notifier, printing: &FakePrinting) -> (PrintRequestId, PrintRequestId) {
         let a = running(printing);
         let b = running(printing);
-        printing.approve(&a).await.unwrap();
-        printing.approve(&b).await.unwrap();
         n.register(&a, "thread-a").unwrap();
         n.register(&b, "thread-b").unwrap();
         printing.reorder(vec![b.clone(), a.clone()]).await.unwrap();

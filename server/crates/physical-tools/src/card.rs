@@ -1,4 +1,4 @@
-//! The cards' door: the viewer app shows a print request or the queue live and lets the person approve, decline,
+//! The cards' door: the viewer app shows a print request or the queue live and lets the person
 //! reorder, remove and start with a "bed is clear" button.
 //!
 //! The app cannot go through the harness for this (T3 Code refuses tool calls once the thread has stopped, which is
@@ -18,7 +18,6 @@ use axum::routing::{get, post};
 use physical_device::DeviceLookup;
 use physical_printing::{PrintError, PrintService};
 use physical_types::event::Actor;
-use physical_types::printing::PrintRequestState;
 use physical_types::{DeviceId, PrintRequestId};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -42,8 +41,6 @@ pub fn card_router(
     Router::new()
         .route("/viewer/queue", get(read))
         .route("/viewer/queue/start", post(start).options(preflight))
-        .route("/viewer/queue/approve", post(approve).options(preflight))
-        .route("/viewer/queue/decline", post(decline).options(preflight))
         .route("/viewer/queue/reorder", post(reorder).options(preflight))
         .route("/viewer/queue/remove", post(remove).options(preflight))
         .route(
@@ -162,37 +159,6 @@ async fn read(State(card): State<Card>, Query(q): Query<Token>) -> Response {
 }
 
 #[derive(Deserialize)]
-struct Decision {
-    request_id: String,
-}
-
-/// The person pressed "Add to queue": approve it. Nothing starts.
-async fn approve(State(card): State<Card>, headers: HeaderMap, body: Bytes) -> Response {
-    let input: Decision = match card.body(&headers, &body) {
-        Ok(v) => v,
-        Err(refused) => return refused,
-    };
-    let id = PrintRequestId::from(input.request_id.as_str());
-    match card.printing.approve(&id).await {
-        Ok(_) => card.queue(Some(&input.request_id)).await,
-        Err(e) => print_refusal(e),
-    }
-}
-
-async fn decline(State(card): State<Card>, headers: HeaderMap, body: Bytes) -> Response {
-    let input: Decision = match card.body(&headers, &body) {
-        Ok(v) => v,
-        Err(refused) => return refused,
-    };
-    let id = PrintRequestId::from(input.request_id.as_str());
-    let reason = Some("the person declined it on the card".to_string());
-    match card.printing.decline(&id, reason).await {
-        Ok(_) => card.queue(Some(&input.request_id)).await,
-        Err(e) => print_refusal(e),
-    }
-}
-
-#[derive(Deserialize)]
 struct Start {
     request_id: String,
     bed_clear: bool,
@@ -201,8 +167,7 @@ struct Start {
     not_before: Option<String>,
 }
 
-/// The person pressed "bed is clear": start the request now, or at `not_before`. A request still awaiting review is
-/// approved by the same press. Answers with the queue.
+/// The person pressed "bed is clear": start the request now, or at `not_before`. Answers with the queue.
 async fn start(State(card): State<Card>, headers: HeaderMap, body: Bytes) -> Response {
     let input: Start = match card.body(&headers, &body) {
         Ok(v) => v,
@@ -213,18 +178,6 @@ async fn start(State(card): State<Card>, headers: HeaderMap, body: Bytes) -> Res
         Some(None) => return refuse(StatusCode::BAD_REQUEST, "unreadable time"),
         at => at.flatten(),
     };
-    // Only a full confirmation may approve: without it the start below is refused and nothing changes.
-    if input.bed_clear && input.filament_loaded {
-        match card.printing.get(&id).await {
-            Ok(r) if r.state == PrintRequestState::AwaitingReview => {
-                if let Err(e) = card.printing.approve(&id).await {
-                    return print_refusal(e);
-                }
-            }
-            Ok(_) => {}
-            Err(e) => return print_refusal(e),
-        }
-    }
     let done = match at {
         None => card
             .printing
@@ -270,9 +223,14 @@ async fn reorder(State(card): State<Card>, headers: HeaderMap, body: Bytes) -> R
     }
 }
 
+#[derive(Deserialize)]
+struct Remove {
+    request_id: String,
+}
+
 /// The person took a waiting print out of the queue. One that has started meanwhile is refused, not stopped.
 async fn remove(State(card): State<Card>, headers: HeaderMap, body: Bytes) -> Response {
-    let input: Decision = match card.body(&headers, &body) {
+    let input: Remove = match card.body(&headers, &body) {
         Ok(v) => v,
         Err(refused) => return refused,
     };
@@ -338,7 +296,7 @@ mod tests {
     #[tokio::test]
     async fn a_click_with_the_token_starts_the_print() {
         let f = Fixture::new();
-        let id = f.put_request("dev_one", PrintRequestState::Approved);
+        let id = f.put_request("dev_one", PrintRequestState::Queued);
         let resp = router(&f)
             .oneshot(post(
                 "/viewer/queue/start",
@@ -355,7 +313,7 @@ mod tests {
     #[tokio::test]
     async fn a_click_with_a_time_schedules_instead() {
         let f = Fixture::new();
-        let id = f.put_request("dev_one", PrintRequestState::Approved);
+        let id = f.put_request("dev_one", PrintRequestState::Queued);
         let mut body = click(&id, "secret");
         body["not_before"] = json!("2999-01-01T07:00:00+01:00");
         let resp = router(&f)
@@ -363,55 +321,15 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
-        assert_eq!(f.printing.state_of(&id), Some(PrintRequestState::Approved));
+        assert_eq!(f.printing.state_of(&id), Some(PrintRequestState::Queued));
         assert_eq!(f.printing.scheduled.lock().unwrap().len(), 1);
-    }
-
-    #[tokio::test]
-    async fn the_person_approves_declines_or_prints_a_waiting_request_only_with_the_token() {
-        let f = Fixture::new();
-        for (path, state) in [
-            ("/viewer/queue/approve", PrintRequestState::Approved),
-            ("/viewer/queue/decline", PrintRequestState::Declined),
-            ("/viewer/queue/start", PrintRequestState::Running),
-        ] {
-            let id = f.put_request("dev_one", PrintRequestState::AwaitingReview);
-            for (token, status) in [("no", StatusCode::FORBIDDEN), ("secret", StatusCode::OK)] {
-                let resp = router(&f)
-                    .oneshot(post(path, "application/json", click(&id, token)))
-                    .await
-                    .unwrap();
-                assert_eq!(resp.status(), status, "{path}");
-                if status == StatusCode::FORBIDDEN {
-                    assert_eq!(
-                        f.printing.state_of(&id),
-                        Some(PrintRequestState::AwaitingReview)
-                    );
-                }
-            }
-            assert_eq!(f.printing.state_of(&id), Some(state), "{path}");
-        }
-    }
-
-    #[tokio::test]
-    async fn a_start_without_the_confirmations_approves_nothing() {
-        let f = Fixture::new();
-        let id = f.put_request("dev_one", PrintRequestState::AwaitingReview);
-        let mut body = click(&id, "secret");
-        body["bed_clear"] = json!(false);
-        router(&f)
-            .oneshot(post("/viewer/queue/start", "application/json", body))
-            .await
-            .unwrap();
-        // The real service refuses such a start; the card must not have approved on the way there.
-        assert!(!f.printing.called().iter().any(|c| c == "approve"));
     }
 
     #[tokio::test]
     async fn moving_a_print_reorders_the_queue_only_with_the_token() {
         let f = Fixture::new();
-        let a = f.put_request("dev_one", PrintRequestState::Approved);
-        let b = f.put_request("dev_one", PrintRequestState::Approved);
+        let a = f.put_request("dev_one", PrintRequestState::Queued);
+        let b = f.put_request("dev_one", PrintRequestState::Queued);
         let order = [b.to_string(), a.to_string()];
         for (token, status) in [("no", StatusCode::FORBIDDEN), ("secret", StatusCode::OK)] {
             let resp = router(&f)
@@ -430,7 +348,7 @@ mod tests {
     #[tokio::test]
     async fn the_person_removes_a_waiting_print_only_with_the_token_and_never_a_running_one() {
         let f = Fixture::new();
-        let queued = f.put_request("dev_one", PrintRequestState::Approved);
+        let queued = f.put_request("dev_one", PrintRequestState::Queued);
         let running = f.put_request("dev_one", PrintRequestState::Running);
         for (id, token, status) in [
             (&queued, "no", StatusCode::FORBIDDEN),
@@ -452,7 +370,7 @@ mod tests {
     #[tokio::test]
     async fn nothing_happens_without_the_token_or_a_json_content_type() {
         let f = Fixture::new();
-        let id = f.put_request("dev_one", PrintRequestState::Approved);
+        let id = f.put_request("dev_one", PrintRequestState::Queued);
         for (request, status) in [
             (
                 post("/viewer/queue/start", "application/json", click(&id, "no")),

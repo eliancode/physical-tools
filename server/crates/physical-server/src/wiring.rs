@@ -106,7 +106,7 @@ pub async fn build_app(config: &Config) -> anyhow::Result<App> {
         },
     )
     .await?;
-    // Runs until the process exits: the watchers log printer state changes and expire stale requests.
+    // Runs until the process exits: the watchers log printer state changes and run the queue.
     std::mem::forget(printing.spawn_watchers());
 
     // ---- calling the agent back when a print ends ----

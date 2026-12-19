@@ -1,9 +1,9 @@
-//! Print tools: see the queue, and file a print request for a person to review.
+//! Print tools: see the queue, and file a print request into it.
 //!
-//! Filing a request is the agent's usual end of the road: the request waits for a person to approve it. Starting
+//! Filing a request is the agent's usual end of the road: the request waits in the queue for a person to start it. Starting
 //! a print is a different tool (`start_print`, in `manage.rs`), which needs its own capability.
 
-use super::manage::{set_callback, thread_id};
+use super::manage::{needs_thread, place_of, set_callback, thread_id};
 use super::{
     ToolDeps, blob_view, failed, is_sha256, parse_input, stringify_map, viewer, viewer_meta,
 };
@@ -30,10 +30,7 @@ fn state_hint(s: PrintRequestState) -> &'static str {
     use PrintRequestState::*;
     match s {
         Drafted => "still being assembled",
-        AwaitingReview => "waiting for a person to review it",
-        Approved => {
-            "approved by a person; it is in the queue waiting for a person to say the bed is clear"
-        }
+        Queued => "in the queue, waiting for a person to say the bed is clear",
         Armed => "a person started it; it is being sent to the printer",
         Running => "printing now",
         Done => "finished printing",
@@ -71,17 +68,15 @@ impl Tool for QueueStatus {
         "queue_status"
     }
     fn description(&self) -> &str {
-        "Show the shared print queue. Read-only. Returns `queue` (requests approved for printing, in the order \
+        "Show the shared print queue. Read-only. Returns `queue` (every print that waits, in the order \
          they will print; `position` is per printer, 1 = next; `scheduled_for` marks a confirmed later start, \
          `on_printer` that its file `printer_file` \
-         can be started on the printer's screen), `printing`, `printers`, `awaiting_review` (requests still \
-         waiting for a person to look at them) and `now` (this machine's time, for `not_before`). Only you see \
+         can be started on the printer's screen), `printing`, `printers` and `now` (this machine's time, for `not_before`). Only you see \
          it: when the person asks to see the queue, call `show_card`. Pass a \
          `request_id` (from `file_print_request`) to also get that one request's current `state` and what it \
-         means. States: awaiting_review, approved, armed, running, done, failed, declined (a person said no; \
-         read the `reason`), cancelled, expired. Use it to check what happened to something you asked for, or to \
-         see how busy the printers are before filing another request. To act on a request, use `queue_print`, \
-         `withdraw_print_request`, `reorder_queue`, `remove_from_queue`, `start_print`, `unschedule_print` or `cancel_print`."
+         means. States: queued, armed, running, done, failed, cancelled (older requests may also be \
+         declined or expired). Use it to check what happened to something you asked for, or to \
+         see how busy the printers are before filing another request. To act on a request, use `reorder_queue`, `remove_from_queue`, `start_print`, `unschedule_print` or `cancel_print`."
     }
     fn input_schema(&self) -> Value {
         json!({
@@ -220,34 +215,32 @@ impl Tool for FilePrintRequest {
         "file_print_request"
     }
     fn description(&self) -> &str {
-        "Ask a person to print something. This FILES A REQUEST; it does not print. It shows the person one card \
-         with the 3D layers, weight, time, the G-code checks and buttons to print it, add it to the queue or \
-         decline it. The print starts only after a person has checked the bed is clear and the right filament \
+        "Add a print to the shared print queue. It does NOT start the print. It shows the person one card \
+         with the 3D layers, weight, time, the G-code checks and buttons to print it or remove it. It works while \
+         another print runs: the new one goes to the end of the queue. The print starts only after a person has checked the bed is clear and the right filament \
          is loaded. File once, when the design is ready: every call adds another card to the chat. If you have \
-         to change a filed print, `withdraw_print_request` the old one first. \
+         to change a filed print, `remove_from_queue` the old one first. \
          Before calling this, slice the model with \
          `slice_model` and use its result. Give: `device_id` (from `list_devices`), a short `title`, a clean `file_name` (the person reads it on the \
          printer's screen), a \
          `note` that tells the person what the print is for and anything they should know or check (for \
          example 'test fit of the bracket, PETG spool must be loaded'), `material`, `preset_family`, and the \
          sliced file as exactly one of `gcode_sha256` (from `slice_model`) or `gcode_path` (the absolute path \
-         of the .gcode file in your project). Optionally add `model_sha256` or `model_path` (absolute path) so \
+         of the .gcode file in your project). Give `notify_thread_id` (your thread id), so you are told when it moves in the queue and how it ends. Optionally add `model_sha256` or `model_path` (absolute path) so \
          the person gets a 3D preview of the model, `settings` (the key slicer settings you chose, as name to \
-         value, shown to the person), `spool_id` (from `list_filament`) for the spool you expect and \
-         `notify_thread_id` (your thread id), so you are told how it ends. The server \
+         value, shown to the person), and `spool_id` (from `list_filament`) for the spool you expect. The server \
          reads the G-code itself and refuses to file a request whose file fails its safety checks; the error \
          says what to fix. File one request per distinct print; do not file duplicates. The result has the \
-         `request_id`, a `summary`, the `checks` and a `viewer`. After filing, stop and tell the person the \
-         request is ready to review on the card (say what to check). Call `queue_print` or `start_print` \
-         only when the person asks you to queue or print it."
+         `request_id`, a `summary`, the `checks` and a `viewer`. After filing, stop and tell the person it is \
+         in the queue and what to check on the card. Call `start_print` only when the person asks you to print it."
     }
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
-            "required": ["device_id", "title", "file_name", "note", "material", "preset_family"],
+            "required": ["device_id", "title", "file_name", "note", "material", "preset_family", "notify_thread_id"],
             "properties": {
                 "device_id": {"type": "string", "description": "The printer's id from `list_devices`."},
-                "title": {"type": "string", "description": "Short name of the print, shown in the review list. At most 120 characters."},
+                "title": {"type": "string", "description": "Short name of the print, shown in the queue. At most 120 characters."},
                 "file_name": {"type": "string", "maxLength": MAX_FILE_NAME, "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "description": "What the file is called on the printer's screen, such as `a8-front` or `phone-stand`: the part, in as few words as tell it apart. Lowercase words and digits joined by hyphens, no extension, at most 32 characters. Settings, reasons, sizes and 'reprint' belong in `title` or `note`. If the name is already in use the server adds -2, -3, and so on."},
                 "note": {"type": "string", "description": "What the print is for and what the person should know or check. Plain sentences."},
                 "material": {"type": "string", "description": "Filament material the G-code was sliced for, e.g. `PLA`."},
@@ -262,7 +255,7 @@ impl Tool for FilePrintRequest {
                     "additionalProperties": {"type": ["string", "number", "boolean"]}
                 },
                 "spool_id": {"type": "string", "description": "Optional: id of the filament spool you expect, from `list_filament`."},
-                "notify_thread_id": {"type": "string", "description": "The id of the thread you run in (`echo $T3CODE_THREAD_ID`). The server messages it when the request ends (printed, failed, declined or expired)."}
+                "notify_thread_id": {"type": "string", "description": "The id of the thread you run in (`echo $T3CODE_THREAD_ID`). The server messages it when the print moves in the queue or ends (done, failed or cancelled)."}
             }
         })
     }
@@ -275,6 +268,9 @@ impl Tool for FilePrintRequest {
     async fn call(&self, ctx: &ToolContext, input: Value) -> Result<Value, ToolError> {
         let input: FileInput = parse_input(self.name(), input)?;
         let thread = thread_id(input.notify_thread_id.as_deref())?;
+        if thread.is_none() {
+            return Err(needs_thread());
+        }
 
         let title = input.title.trim().to_string();
         let note = input.note.trim().to_string();
@@ -396,6 +392,7 @@ impl Tool for FilePrintRequest {
             "ok": true,
             "request_id": req.id,
             "state": req.state,
+            "position": place_of(self.printing.as_ref(), &req.id).await.ok().flatten(),
             "title": req.title,
             "printer_file": req.printer_file(),
             "device_id": req.device_id,
@@ -414,9 +411,10 @@ impl Tool for FilePrintRequest {
             "checks": checks,
             "viewer": viewer("gcode", &req.gcode.sha256),
             "callback": callback,
-            "message": "The print request is filed and waiting for a person to review it. Nothing has been \
-                        printed. Its card has the buttons to print, queue or decline it. Say briefly what to \
-                        check and stop there. Call `queue_print` or `start_print` only if the person asks you to. Use \
+            "message": "The print is in the queue. Nothing has been printed. It starts once a person says the bed \
+                        is clear: to you, with the button on its card or in the desktop notification, or by \
+                        starting `printer_file` on the printer's screen. Say briefly what to check and stop \
+                        there. Call `start_print` only if the person asks you to print it. Use \
                         `queue_status` with this `request_id` later to see what happened to it.",
         }))
     }
@@ -442,19 +440,19 @@ mod tests {
 
     fn base(f: &Fixture) -> Value {
         json!({"device_id": "dev_one", "title": "Bracket v2", "file_name": "bracket", "note": "Test fit; PETG please",
-               "material": "PETG", "preset_family": "elegoo-cc2",
+               "material": "PETG", "preset_family": "elegoo-cc2", "notify_thread_id": "thread-1",
                "gcode_path": f.workspace.join("part.gcode").display().to_string(),
                "model_path": f.workspace.join("part.stl").display().to_string(),
                "settings": {"quality": "standard", "infill": 20}})
     }
 
     #[tokio::test]
-    async fn files_a_request_that_waits_for_a_person() {
+    async fn files_a_request_into_the_queue_and_starts_nothing() {
         let f = Fixture::new();
         let (file, queue) = tools(&f);
         let ctx = f.ctx(PermissionMode::Plan);
         let out = file.call(&ctx, base(&f)).await.unwrap();
-        assert_eq!(out["state"], "awaiting_review");
+        assert_eq!(out["state"], "queued");
         assert!(
             out["message"]
                 .as_str()
@@ -468,7 +466,7 @@ mod tests {
         assert_eq!(out["printer_file"], "bracket.gcode");
         assert_eq!(out["summary"]["preset"], "elegoo-cc2");
         assert_eq!(out["summary"]["print_time"], "1 h 0 min");
-        assert_eq!(out["summary"]["state"], "awaiting_review");
+        assert_eq!(out["summary"]["state"], "queued");
         assert!(
             out["checks"]
                 .as_array()
@@ -488,7 +486,7 @@ mod tests {
         );
 
         let q = queue.call(&ctx, json!({})).await.unwrap();
-        assert_eq!(q["awaiting_review"].as_array().unwrap().len(), 1);
+        assert_eq!(q["queue"].as_array().unwrap().len(), 1);
         assert!(q.get("request").is_none());
     }
 
@@ -508,10 +506,10 @@ mod tests {
         let id = out["request_id"].as_str().unwrap().to_string();
         f.printing.set_state(
             &PrintRequestId::from(id.as_str()),
-            PrintRequestState::Declined,
+            PrintRequestState::Cancelled,
         );
         let q = queue.call(&ctx, json!({"request_id": id})).await.unwrap();
-        assert_eq!(q["request"]["state"], "declined");
+        assert_eq!(q["request"]["state"], "cancelled");
         assert!(q["queue"].as_array().unwrap().is_empty());
 
         let err = queue
@@ -577,6 +575,12 @@ mod tests {
         let mut unnamed = base(&f);
         unnamed.as_object_mut().unwrap().remove("file_name");
         cases.push(unnamed);
+        let mut threadless = base(&f);
+        threadless
+            .as_object_mut()
+            .unwrap()
+            .remove("notify_thread_id");
+        cases.push(threadless);
         let mut note = base(&f);
         note["note"] = json!("   ");
         cases.push(note);
@@ -598,6 +602,6 @@ mod tests {
             matches!(err, ToolError::Failed(m) if m.contains("first layer") && m.contains("NOT filed"))
         );
         let q = queue.call(&ctx, json!({})).await.unwrap();
-        assert!(q["awaiting_review"].as_array().unwrap().is_empty());
+        assert!(q["queue"].as_array().unwrap().is_empty());
     }
 }

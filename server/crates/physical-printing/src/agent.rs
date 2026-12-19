@@ -1,9 +1,8 @@
 //! The only door an agent gets to the print manager.
 //!
-//! `PrintService` carries the person-only calls (`approve`, `start_next`, ...). An agent tool must never hold
+//! `PrintService` carries the person-only calls (`start_next`, `reorder`, ...). An agent tool must never hold
 //! one, so the tool layer is given an [`AgentPrintPort`] instead: it can file a request, look at one, look at
-//! the queue, and withdraw a request before anyone has answered it. There is no method here that approves,
-//! arms or starts anything, so no tool built on it can.
+//! the queue, and take a waiting request out of it. There is no method here that arms or starts anything, so no tool built on it can.
 
 use crate::{NewPrintRequest, PrintManager, PrintService, Result};
 use physical_types::PrintRequestId;
@@ -22,7 +21,7 @@ impl AgentPrintPort {
         Self { inner: manager }
     }
 
-    /// File a request for a person to review.
+    /// File a request into the queue, for a person to start.
     pub async fn file_request(&self, new: NewPrintRequest) -> Result<PrintRequest> {
         self.inner.file_request(new).await
     }
@@ -35,9 +34,9 @@ impl AgentPrintPort {
         self.inner.queue().await
     }
 
-    /// Withdraw a request while it is still awaiting review. Anything a person has answered is refused.
+    /// Take a request out of the queue. Refused once a person has started it.
     pub async fn withdraw(&self, id: &PrintRequestId) -> Result<PrintRequest> {
-        self.inner.cancel(id, Actor::Agent).await
+        self.inner.remove_from_queue(id, Actor::Agent).await
     }
 }
 

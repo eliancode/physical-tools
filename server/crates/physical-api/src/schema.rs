@@ -24,8 +24,6 @@ struct ApiSchema {
     print_request: PrintRequest,
     spool: Spool,
     device_view: DeviceView,
-    approve_request: ApproveRequest,
-    decline_request: DeclineRequest,
     start_print: StartPrint,
     add_spool: AddSpool,
     queue_view: QueueView,

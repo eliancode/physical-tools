@@ -220,7 +220,7 @@ mod tests {
         logger
             .moved(&dropped, PrintRequestState::Cancelled, None)
             .await;
-        logger.moved(&egg, PrintRequestState::Approved, None).await;
+        logger.moved(&egg, PrintRequestState::Queued, None).await;
 
         let all = world.read().await.unwrap();
         assert_eq!(all.len(), 2, "{all:?}");

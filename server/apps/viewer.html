@@ -964,8 +964,8 @@ body.full .stage{flex:1;height:auto}
       delete extra.solid_mass_pla;
       if (extra.triangles) extra.triangles = extra.triangles.toLocaleString();
     } else if (review) {
-      heading('stack', sc.title || s.file || 'Print request', 'Print review');
-      status(words(s.state || sc.state || 'awaiting_review'), 'accent', 'clock');
+      heading('stack', sc.title || s.file || 'Print request', 'Print');
+      status(words(s.state || sc.state || 'queued'), 'accent', 'clock');
       metric(metrics, 'Est. time', s.print_time);
       if (s.weight_g != null) metric(metrics, 'Weight', s.weight_g + ' g');
       metric(metrics, 'Material', s.material);
@@ -1482,37 +1482,19 @@ body.full .stage{flex:1;height:auto}
     return b;
   }
 
-  // A request nobody has answered. Print (which approves it), queue it for later, or say no.
-  function waitingActions(row, job, ready, busy, scheduled) {
-    if (!QUEUE_TOKEN) return;
-    var off = !queue.live || queue.sending, actions = el('div', 'row actions');
-    if (!busy) actions.append(printButton(job, ready));
-    [['Add to queue', '/approve', 'Added to queue'], ['Decline', '/decline', 'Declined']].forEach(function (a) {
-      var b = button(a[0], off, function () { sendQueue(a[1], { request_id: job.request_id }, a[2]); });
-      b.setAttribute('aria-label', a[0] + ' ' + job.title);
-      actions.append(b);
-    });
-    row.append(actions);
-    if (queue.selected === job.request_id && !busy) {
-      row.classList.add('selected');
-      row.append(confirmation(job, ready, scheduled));
-    }
-  }
-
   // The print card's own bar: where this one request stands and what the person can do about it.
   function renderRequest(box, data) {
     var request = data.request;
     if (!request) return;
     var find = function (list) { return (list || []).find(function (j) { return j.request_id === queue.only; }); };
-    var queued = find(data.queue), job = queued || find(data.awaiting_review) || find(data.printing) || request;
+    var queued = find(data.queue), job = queued || find(data.printing) || request;
     var printer = (data.printers || []).find(function (p) { return p.device_id === request.device_id; }) || {};
     var here = function (j) { return j.device_id === request.device_id; };
     var busy = (data.printing || []).some(here) || ['preparing', 'printing', 'paused'].includes(printer.state);
     var ready = printer.state === 'idle' || printer.state === 'finished';
     var scheduled = data.queue.filter(here).find(function (j) { return j.scheduled_for; });
     var state = request.state;
-    var label = state === 'awaiting_review' ? 'Needs your approval' :
-      state === 'approved' ? (job.scheduled_for ? 'Scheduled' : 'Queued') :
+    var label = state === 'queued' ? (job.scheduled_for ? 'Scheduled' : 'Queued') :
       state === 'armed' || state === 'running' ? 'Printing' : words(state);
     status(label, state === 'done' ? 'good' : state === 'failed' ? 'bad' : 'accent',
       state === 'done' ? 'tick' : state === 'failed' ? 'alert' : 'clock');
@@ -1521,13 +1503,9 @@ body.full .stage{flex:1;height:auto}
     var row = el('div', 'job'), what = el('div', 'what');
     row.dataset.job = queue.only;
     row.append(what);
-    if (state === 'awaiting_review') {
-      what.append(el('div', 'muted', busy ? 'The printer is busy. Add it to the queue to print it next.' :
-        'Nothing prints until you say so.'));
-      waitingActions(row, job, ready, busy, scheduled);
-    } else if (state === 'approved') {
+    if (state === 'queued') {
       what.append(el('div', 'muted', job.scheduled_for ? 'Starts ' + when(new Date(job.scheduled_for)) :
-        'In the queue' + (job.position ? ', position ' + job.position : '') + '.'));
+        'In the queue' + (job.position ? ', position ' + job.position : '') + '. It waits for you to start it.'));
       if (QUEUE_TOKEN) {
         var off = !queue.live || queue.sending, actions = el('div', 'row actions');
         if (job.scheduled_for) {
@@ -1558,7 +1536,6 @@ body.full .stage{flex:1;height:auto}
     var here = function (j) { return j.device_id === printer.device_id; };
     var active = (data.printing || []).filter(here);
     var peers = data.queue.filter(here);
-    var waiting = (data.awaiting_review || []).filter(here);
     var scheduled = peers.find(function (j) { return j.scheduled_for; });
     var busy = active.length > 0 || ['preparing', 'printing', 'paused'].includes(state);
     var ready = state === 'idle' || state === 'finished';
@@ -1596,13 +1573,8 @@ body.full .stage{flex:1;height:auto}
       box.append(row);
     });
     if (busy && peers.length) box.append(el('p', 'footnote', 'After this print, clear the bed before starting the next job.'));
-    waiting.forEach(function (job) {
-      var row = jobRow(job, 'Needs your approval');
-      waitingActions(row, job, ready, busy, scheduled);
-      box.append(row);
-    });
-    if (!active.length && !peers.length && !waiting.length) {
-      box.append(empty('stack', 'No queued prints', 'Approved jobs for this printer will appear here.'));
+    if (!active.length && !peers.length) {
+      box.append(empty('stack', 'No queued prints', 'Prints your agents make for this printer will appear here.'));
     }
   }
 
@@ -1642,7 +1614,7 @@ body.full .stage{flex:1;height:auto}
       return;
     }
     var printers = new Map((data.printers || []).map(function (p) { return [p.device_id, p]; }));
-    var jobs = data.queue.concat(data.printing || [], data.awaiting_review || []);
+    var jobs = data.queue.concat(data.printing || []);
     jobs.forEach(function (job) {
       if (!printers.has(job.device_id)) printers.set(job.device_id, { device_id: job.device_id });
     });

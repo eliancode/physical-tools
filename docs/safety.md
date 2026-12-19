@@ -5,11 +5,11 @@ its own and cannot do the one irreversible thing, starting a print, without a pe
 
 ## The layers
 
-1. **Capabilities at the tool call.** `start_print` (which also covers `queue_print` and `cancel_print`) and `camera`
+1. **Capabilities at the tool call.** `start_print` (which also covers `cancel_print`) and `camera`
    are not part of any permission mode; only `extra = ["start_print", "camera"]` in `server.toml` grants them. Without that line the server
    refuses the call itself.
 2. **The harness asks the person, every call.** `deploy/install.sh` installs a Claude Code `PreToolUse` hook
-   (`~/.claude/hooks/physical-ask-print.sh`) on `mcp__physical__(queue_print|start_print|cancel_print|printer_snapshot)` that
+   (`~/.claude/hooks/physical-ask-print.sh`) on `mcp__physical__(start_print|cancel_print|printer_snapshot)` that
    answers "ask". The harness then shows its own approval prompt in the thread. This holds in "full access" modes too:
    a hook's decision is enforced even when ordinary permission prompts are skipped.
 3. **The server's own G-code review.** `file_print_request` parses the G-code itself and refuses to file a request that
@@ -24,7 +24,7 @@ its own and cannot do the one irreversible thing, starting a print, without a pe
 6. **Network exposure is small.** Loopback by default, optionally the Tailscale address, never `0.0.0.0`. The printer's
    access code is in its own mode-600 file, never in `server.toml` or the repository.
 
-**Editing the queue is free.** Agents reorder it, call off a scheduled start and remove waiting prints
+**Editing the queue is free.** Agents add prints to it (`file_print_request`), reorder it, call off a scheduled start and remove waiting prints
 (`remove_from_queue`) without a prompt, because none of that can start a print. Removing is refused once a print has
 started, so stopping one still takes an approved `cancel_print`.
 
@@ -32,7 +32,8 @@ Why layers 1 and 2 are separate: a mistake in one is caught by the other.
 
 ## Starting a queued print without the agent
 
-A queued print is approved; what is still missing is "the bed is clear". The person can say that in four places:
+Being in the queue permits nothing: agents put prints there by themselves, and you may not have looked at one yet. A
+print starts when the person says "the bed is clear", which is also their yes to that print. They can say it in four places:
 
 | Where | What stands for "bed clear, filament loaded" |
 |---|---|
@@ -41,7 +42,7 @@ A queued print is approved; what is still missing is "the bed is clear". The per
 | The desktop notification after a print | pressing its button |
 | The printer's screen | starting the queued file there |
 
-The same cards can approve a request into the queue, decline it or take it out again, which starts nothing. The middle two start a print **without a harness prompt**, because the click is itself the person's statement. What
+The same cards can reorder the queue or take a print out, which starts nothing. The middle two start a print **without a harness prompt**, because the click is itself the person's statement. What
 keeps them from being a way around the prompt:
 
 - The card's routes (`/viewer/queue/...`) need a token that the server writes into the viewer app's HTML. It is never

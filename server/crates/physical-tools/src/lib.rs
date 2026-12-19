@@ -3,8 +3,8 @@
 //!
 //! - [`ToolRegistry`] is the enforcement point: every tool call goes through [`ToolRegistry::invoke`].
 //! - [`mcp_router`] serves the registry over MCP (tools and, later, resources).
-//! - [`standard_registry`] builds the tool set. Filing a print request needs `request_print`; approving,
-//!   reordering, withdrawing and declining requests use the same capability. `start_print` and `cancel_print`
+//! - [`standard_registry`] builds the tool set. Filing a print request needs `request_print`;
+//!   reordering and removing queued requests use the same capability. `start_print` and `cancel_print`
 //!   need `start_print`, which no mode grants: it is only in the config's `extra` list, and the harness is meant to
 //!   set those two tools to ask every time, so the person approves each call.
 //!

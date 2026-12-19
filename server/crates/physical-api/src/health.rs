@@ -64,7 +64,7 @@ pub async fn collect(s: &AppState) -> Health {
     }
 
     let print_requests_waiting = match s.printing.queue().await {
-        Ok(q) => q.awaiting_review.len() as u32,
+        Ok(q) => q.queue.len() as u32,
         Err(e) => {
             tracing::error!(error = %e, "health: reading the print queue failed");
             ok = false;

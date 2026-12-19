@@ -1,4 +1,4 @@
-//! G-code analysis: a summary and the safety checks a person relies on when approving a print.
+//! G-code analysis: a summary and the safety checks a person relies on when starting a print.
 //! CONTRACT written by the scaffold (signature fixed, body is a stub the owner of this crate replaces).
 //!
 //! The server reads the file itself and does not take the agent's word for it ("the G-code checks are the
@@ -8,7 +8,7 @@
 
 //!
 //! Reads what OrcaSlicer and PrusaSlicer write (see `parse.rs`); the checks are in `checks.rs` and the filament
-//! tables in `materials.rs`. A check is `ok` or not: a person approving a print sees the failing ones first, with
+//! tables in `materials.rs`. A check is `ok` or not: a person starting a print sees the failing ones first, with
 //! numbers in the detail.
 
 mod checks;

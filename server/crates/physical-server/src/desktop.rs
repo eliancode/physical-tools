@@ -271,13 +271,11 @@ mod tests {
         let printing = Arc::new(FakePrinting::default());
         let desktop = Arc::new(Recorder::default());
         let first = request(&printing, "Egg");
-        printing.approve(&first).await.unwrap();
         printing
             .start_request(&first, true, true, false)
             .await
             .unwrap();
         let next = request(&printing, "Pencil <1>");
-        printing.approve(&next).await.unwrap();
         printing.cancel(&first, Actor::Person).await.unwrap();
         let prompts = BedPrompts::new(desktop.clone(), printing.clone());
         (prompts, desktop, printing, first, next)
@@ -312,7 +310,7 @@ mod tests {
             .await;
         assert_eq!(
             printing.get(&next).await.unwrap().state,
-            PrintRequestState::Approved
+            PrintRequestState::Queued
         );
     }
 

@@ -27,7 +27,7 @@ pub enum Capability {
     Simulate,
     /// Read printer status, queue and filament.
     ReadDevices,
-    /// File a print request, and approve, reorder, withdraw or decline requests. Never starts a print.
+    /// File a print request into the queue, and reorder or remove queued ones. Never starts a print.
     RequestPrint,
     /// Add, load and remove filament spools.
     ManageFilament,

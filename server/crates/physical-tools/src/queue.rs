@@ -54,7 +54,7 @@ pub(crate) fn places(queue: &[PrintRequest]) -> impl Iterator<Item = (&PrintRequ
     })
 }
 
-/// `now`, the printers, what is printing, the queue in print order, scheduled starts and what awaits review.
+/// `now`, the printers, what is printing, and the queue in print order with scheduled starts.
 pub(crate) async fn snapshot(
     printing: &dyn PrintService,
     devices: &dyn DeviceLookup,
@@ -86,7 +86,6 @@ pub(crate) async fn snapshot(
         "printers": printers,
         "printing": view.active.iter().map(request_view).collect::<Vec<_>>(),
         "queue": queue,
-        "awaiting_review": view.awaiting_review.iter().map(request_view).collect::<Vec<_>>(),
     }))
 }
 

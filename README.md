@@ -127,9 +127,9 @@ prints face down, so the socket is open at the top. You can scrub through every 
 
 When the agent calls `file_print_request`, the server runs [13 checks](docs/safety.md#the-layers) on the G-code,
 including bed limits, temperatures, extrusion and heater shutdown. It refuses a request that fails any of them. A
-request that passes waits on its card for you to choose **Print**, **Add to queue** or **Decline**.
+request that passes joins the print queue, and waits there until you press **Print** or remove it.
 
-> **You** &nbsp; Put the knob after the cable clips. I'll clear the bed when I get home.
+> **You** &nbsp; Fine, after the cable clips. I'll clear the bed when I get home.
 
 | Printer queue | Part | What happens next |
 | :--- | :--- | :--- |
@@ -149,7 +149,7 @@ Carbon 2. The fit hasn't been tested on hardware.</sub>
 
 ## Safety
 
-**An agent can't start a print without you.** A Claude Code hook asks you before every queue, start, cancel or camera
+**An agent can't start a print without you.** A Claude Code hook asks you before every start, cancel or camera
 call, and the server refuses G-code that fails its checks. Two limits:
 
 - The hook has been verified with Claude Code, including inside T3 Code. Other agents enforce approvals differently, so
@@ -175,10 +175,9 @@ The [safety model](docs/safety.md) covers the details and
 | --- | --- |
 | Get oriented | `physical_briefing`, `list_devices`, `printer_status`, `list_presets` |
 | Design and slice | `cad_build`, `slice_model` |
-| Review requests | `file_print_request`, `withdraw_print_request`, `decline_print_request` |
-| Manage the queue | `queue_status`, `reorder_queue`, `remove_from_queue`, `unschedule_print` |
+| Manage the queue | `file_print_request`, `queue_status`, `reorder_queue`, `remove_from_queue`, `unschedule_print` |
 | Show you something | `show_card` (queue, printers, filament or model) |
-| Control the printer | `queue_print`, `start_print`, `cancel_print`, `printer_snapshot` |
+| Control the printer | `start_print`, `cancel_print`, `printer_snapshot` |
 | Track filament | `list_filament`, `add_spool`, `load_spool`, `remove_spool` |
 | Simulate | `list_simulators`, `simulator_info`, `install_simulator`, `uninstall_simulator`, `run_simulation`, `simulation_status`, `cancel_simulation`, `clean_simulator_cache` |
 | Show a simulation result | `show_simulation` |

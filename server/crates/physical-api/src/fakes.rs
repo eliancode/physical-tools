@@ -250,7 +250,7 @@ impl DeviceLookup for FakeDevices {
 #[derive(Default)]
 struct PrintInner {
     requests: BTreeMap<PrintRequestId, PrintRequest>,
-    /// Approved requests, first to print first.
+    /// The queue, first to print first.
     order: Vec<PrintRequestId>,
     spools: Vec<Spool>,
 }
@@ -273,7 +273,7 @@ impl FakePrinting {
         lock(&self.last_start).clone()
     }
 
-    /// Put a request awaiting review into the fake, as an agent's `file_request` would.
+    /// Put a request into the fake's queue, as an agent's `file_request` would.
     pub fn seed_request(&self, device_id: &DeviceId, title: &str, gcode: BlobRef) -> PrintRequest {
         let now = Ts::now();
         let req = PrintRequest {
@@ -296,14 +296,14 @@ impl FakePrinting {
                 size_mm: None,
             },
             spool_id: None,
-            state: PrintRequestState::AwaitingReview,
+            state: PrintRequestState::Queued,
             created: now,
             updated: now,
             reason: None,
         };
-        lock(&self.inner)
-            .requests
-            .insert(req.id.clone(), req.clone());
+        let mut inner = lock(&self.inner);
+        inner.requests.insert(req.id.clone(), req.clone());
+        inner.order.push(req.id.clone());
         req
     }
 
@@ -328,7 +328,7 @@ impl FakePrinting {
         req.reason = reason;
         let out = req.clone();
         inner.order.retain(|o| o != id);
-        if to == PrintRequestState::Approved {
+        if to == PrintRequestState::Queued {
             inner.order.push(id.clone());
         }
         Ok(out)
@@ -355,36 +355,10 @@ impl PrintService for FakePrinting {
                 .iter()
                 .filter_map(|id| inner.requests.get(id).cloned())
                 .collect(),
-            awaiting_review: inner
-                .requests
-                .values()
-                .filter(|r| r.state == PrintRequestState::AwaitingReview)
-                .cloned()
-                .collect(),
             active: vec![],
             scheduled: vec![],
             on_printer: vec![],
         })
-    }
-    async fn approve(&self, id: &PrintRequestId) -> physical_printing::Result<PrintRequest> {
-        Self::mv(
-            &mut lock(&self.inner),
-            id,
-            PrintRequestState::Approved,
-            None,
-        )
-    }
-    async fn decline(
-        &self,
-        id: &PrintRequestId,
-        reason: Option<String>,
-    ) -> physical_printing::Result<PrintRequest> {
-        Self::mv(
-            &mut lock(&self.inner),
-            id,
-            PrintRequestState::Declined,
-            reason,
-        )
     }
     async fn cancel(
         &self,
