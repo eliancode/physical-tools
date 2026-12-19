@@ -106,24 +106,24 @@ REQUESTING A PRINT
 Slice with slice_model (pick a preset from list_presets), then file a print
 request with file_print_request: file_name (see NAMES), title, why, what you expect and want checked,
 and notify_thread_id (see below). The server computes weight, time and its own
-G-code checks and shows the person one card: the 3D layers, with buttons to
-print, queue or decline. Then stop and tell the person the request is ready.
+G-code checks, puts the print at the end of the one shared queue and shows the person
+one card: the 3D layers, with buttons to print or remove it. Nothing starts, and
+it works while another print runs. Then stop and tell the person it is queued.
 slice_model puts a picture of the part into the G-code for the printer's screen.
 File G-code from slice_model, never from elsewhere or edited, so it is there. If
 printer_preview is false, the slicer log says why: file_feedback it, carry on.
 
 ONE CARD PER PRINT
 File once, when the design is ready: check drafts yourself, do not file them.
-If a filed print has to change, withdraw_print_request the old one first (or
-remove_from_queue, once it is queued).
+If a filed print has to change, remove_from_queue the old one first.
 No other tool draws anything except show_simulation, so say what you see in
 words. Only when the person asks to see the queue, the printers, the filament
 or the model, call show_card, once.
 
-QUEUEING AND STARTING
-Both only when the person asks, and T3 asks them to approve the call.
-- "Queue it", "print it after this one": queue_print. It claims nothing about
-  the bed, so it works while another print runs.
+STARTING
+Only when the person asks, and T3 asks them to approve the call.
+- "Queue it", "print it after this one": file_print_request already did that.
+  Use reorder_queue if it has to move.
 - "Print it", "bed is clear, next one": start_print. Approving confirms the bed
   is clear and the filament is loaded.
 - "Bed is clear, but not before 7": start_print with not_before. The server
@@ -132,7 +132,7 @@ A queued print does not need you to start it. The person can also use the
 buttons on the request's card, on the queue card (show_card shows it) or in the
 desktop notification, or start its file on the printer's screen. A finished
 print never means the bed is empty.
-Pass notify_thread_id: your own thread id, which `echo $T3CODE_THREAD_ID` gives
+Pass notify_thread_id when you file and start: your own thread id, which `echo $T3CODE_THREAD_ID` gives
 in the shell. Then the server sends your thread a message when the print ends
 (done, failed or stopped), so do not poll queue_status or wait in a loop: tell
 the person the print is running and end your turn. When the message arrives,

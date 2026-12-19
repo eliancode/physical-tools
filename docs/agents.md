@@ -33,7 +33,7 @@ It is short on purpose: only what an agent needs.
   all at once: what to measure, with what, and a photo with a ruler in it. Then wait.
 - **Design rules** are generic FDM starting values (walls of at least 1.2 mm, 0.2 to 0.3 mm clearance for sliding fits,
   holes print small, overhangs of 45 degrees or less, pick the print orientation first), not tuned to one printer.
-- **Print requests.** What to put in one, and that `queue_print` and `start_print` are called only when the person asks,
+- **Print requests.** What to put in one, and that `start_print` is called only when the person asks,
   with the harness's approval of a start standing for "bed clear, filament loaded".
 
 Anything the tools already enforce (approval, the G-code review, the request state machine) is not repeated in the
@@ -46,10 +46,9 @@ prompt beyond "do not route around it".
 3. `cad_build` builds it. The result reports size, volume, mass and warnings.
 4. `slice_model` slices it with a material and a quality. The agent never touches raw slicer settings unless it passes
    `overrides` deliberately.
-5. `file_print_request` files the request. The server runs its G-code review and the viewer shows the checks and the
-   layers. The agent tells the person the request id and what to look at, and stops.
-6. If the person asks for the print, the agent calls `start_print` (or `queue_print` while another print runs); the
-   harness prompts the person.
+5. `file_print_request` puts the print in the queue, also while another one runs. The server runs its G-code review and
+   the viewer shows the checks and the layers. The agent tells the person what to look at, and stops.
+6. If the person asks for the print, the agent calls `start_print`; the harness prompts the person.
 7. When the print ends, the agent is called back. If more is queued, the person starts the next one once the bed is
    clear, without the agent: see [safety.md](safety.md#starting-a-queued-print-without-the-agent).
 
@@ -58,10 +57,10 @@ prompt beyond "do not route around it".
 An MCP server cannot push to a client that only POSTs to it (`/mcp` has no event stream, and a T3 Code agent session
 has no inbound channel), so the callback goes through the harness's own command line:
 
-1. `start_print` and `queue_print` take `notify_thread_id`. The agent passes its own thread id (T3 Code sets
+1. `file_print_request` and `start_print` take `notify_thread_id`. The agent passes its own thread id (T3 Code sets
    `$T3CODE_THREAD_ID` in the agent's shell, and the briefing tells it to). The tool refuses anything that is not a
-   plain id before the print starts, and refuses to leave a print waiting in the queue (`queue_print`, or `start_print`
-   with `not_before`) without one.
+   plain id, and refuses to leave a print waiting in the queue (`file_print_request`, or `start_print` with
+   `not_before`) without one.
 2. The server writes `request id → thread id` to `print-callbacks.json` in its data directory.
 3. It listens to its own event feed. When a watched request ends it runs `t3 thread send <thread> <message>` (config
    `[notify] t3_cli`, default `~/.t3/bin/t3`). An idle thread starts a turn with the message; a busy thread gets it as
@@ -79,13 +78,12 @@ Decisions:
   after the agent's turn has ended, which is the normal case: the agent ends its turn after starting the print rather
   than polling.
 - **The agent passes its thread id; the server cannot find it.** T3 Code sends no thread header to MCP servers. If the
-  agent leaves it out of an immediate start, the result says `callback: not set` and no message comes.
+  agent leaves it out of an immediate start, the thread that filed the print keeps the callback.
 - **Retried, not fire-and-forget.** If the harness is closed when the print ends, undelivered messages stay in the file
   and are retried every 30 s for a day. A print that ended while the server was down is found on the next start.
 - **A cancel sends one too**, including a `cancel_print` call: the person approved it, and the thread that is waiting
   may not be the one that cancelled. So does a removal from the queue, unless the waiting thread did it itself and
   passed `notify_thread_id` to `remove_from_queue`.
-- Only prints that went through `start_print` or `queue_print` are watched.
 
 ## Simulation runs
 
@@ -157,9 +155,9 @@ Decisions:
 Only three tools draw a card, because a card is added on every call and agents call the others many times while they
 work:
 
-- `file_print_request` draws the print's card: 3D layers, numbers and safety checks, with **Print...**, **Add to
-  queue** and **Decline** while it waits for the person. The card then follows the request (queued, printing, done);
-  a declined, withdrawn or expired one shrinks to its title.
+- `file_print_request` draws the print's card: 3D layers, numbers and safety checks, with **Print...** and
+  **Remove** while it waits in the queue. The card then follows the request (queued, printing, done); a removed one
+  shrinks to its title.
 - `show_card` draws what the person asked to see: the live `queue`, `printers`, `filament` or a `model`. Printers and
   filament are snapshots from the tool result; ask for another reading to refresh them.
 - `show_simulation` draws one simulation result: the field, flow, motion, plot or compare view, with the run's question,
@@ -168,7 +166,7 @@ work:
 In the queue, drag a print or use its arrows to change its position. The bin takes it out of the queue, after a second
 press; the print's own card has **Remove** for the same. **Print...** opens the timing and confirmation
 controls for one job. Choose **Now** or **Later**, check the displayed time, clear the bed and check the filament.
-Only the final **Bed clear** button starts or schedules the job; on a request still waiting, it also approves it.
+Only the final **Bed clear** button starts or schedules the job.
 **Unschedule** keeps the job queued. The cards read the server every 10 s on the server computer; elsewhere their
 buttons are off, so tell the agent instead.
 

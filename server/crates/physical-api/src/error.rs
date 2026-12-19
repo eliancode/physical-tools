@@ -42,7 +42,7 @@ impl ApiFailure {
     pub fn unprocessable(code: &'static str, message: impl Into<String>) -> Self {
         Self::new(StatusCode::UNPROCESSABLE_ENTITY, code, message)
     }
-    /// Valid request, wrong state (a run that is busy, a request already approved).
+    /// Valid request, wrong state (a run that is busy, a request already printing).
     pub fn conflict(code: &'static str, message: impl Into<String>) -> Self {
         Self::new(StatusCode::CONFLICT, code, message)
     }

@@ -453,11 +453,6 @@ impl Rig {
         self.mgr.file_request(new).await.unwrap()
     }
 
-    pub async fn file_approved(&self) -> PrintRequest {
-        let r = self.file().await;
-        self.mgr.approve(&r.id).await.unwrap()
-    }
-
     pub async fn spool(&self, material: &str, grams: f32) -> Spool {
         self.mgr
             .add_spool(AddSpool {
@@ -471,9 +466,9 @@ impl Rig {
             .unwrap()
     }
 
-    /// File, approve and start one request on the first printer; it is `Running` afterwards.
+    /// File and start one request on the first printer; it is `Running` afterwards.
     pub async fn running(&self) -> PrintRequest {
-        let r = self.file_approved().await;
+        let r = self.file().await;
         let started = self
             .mgr
             .start_next(&self.printer().id(), true, true, false)

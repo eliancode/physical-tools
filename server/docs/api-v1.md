@@ -15,7 +15,7 @@ Two surfaces:
 - Bodies are JSON. Errors are `{"error": "<message>", "code": "<code>"}`. Internal failures are a generic
   `500 internal`; the detail goes to the server log only.
 - Status codes: `400` for a malformed id or `websocket_required`; `404 not_found` and `unsupported_version`;
-  `409 refused` (the print manager refused: nothing queued, printer busy, G-code changed since review) and
+  `409 refused` (the print manager refused: nothing queued, printer busy, G-code changed since it was filed) and
   `device_refused`; `415 unsupported_media_type`; `422` for well-formed but unacceptable input (`invalid_body`,
   `invalid_query`, `confirmation_required`, `duplicate_ids`, `invalid_spool`); `malformed_json` and `bad_body`
   for unreadable bodies; `501 not_supported`; `503 device_unreachable`, and `/health` when a core service fails.
@@ -44,19 +44,17 @@ When `state` is `finished`, the optional `job_cancelled: true` means the printer
 
 In this API a print starts only through `POST /v1/devices/{id}/start-next`, and only with a body saying both
 `bed_clear: true` and `filament_loaded: true`; anything else is `422 confirmation_required`. `?level_bed=true` runs bed leveling first
-(off by default). Agents file requests; a person approves them into the queue.
+(off by default). Agents file requests straight into the queue; a person starts them.
 
 Outside this API the server also starts prints from the agent tools, from a scheduled start and from the queue card's
-routes (`GET /viewer/queue?token=`, `POST /viewer/queue/start`, `/viewer/queue/approve`, `/viewer/queue/decline`, `/viewer/queue/reorder`, `/viewer/queue/remove` and `/viewer/queue/unschedule`, only for the viewer
+routes (`GET /viewer/queue?token=`, `POST /viewer/queue/start`, `/viewer/queue/reorder`, `/viewer/queue/remove` and `/viewer/queue/unschedule`, only for the viewer
 app); see [safety.md](../../docs/safety.md).
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
 | GET | `/v1/print-requests/{id}` | | `PrintRequest` |
-| POST | `/v1/print-requests/{id}/approve` | | `PrintRequest` (joins the queue) |
-| POST | `/v1/print-requests/{id}/decline` | `{reason?}` (optional) | `PrintRequest` |
 | POST | `/v1/print-requests/{id}/cancel` | | `PrintRequest` (recorded as the person's action) |
-| GET | `/v1/queue` | | `{queue: [PrintRequest], active: [PrintRequest], awaiting_review: [PrintRequest], scheduled: [ScheduledStart], on_printer: [id]}` |
+| GET | `/v1/queue` | | `{queue: [PrintRequest], active: [PrintRequest], scheduled: [ScheduledStart], on_printer: [id]}` |
 | POST | `/v1/queue/reorder` | `{order: [id, ...]}` | `204`; `422 duplicate_ids`; `409 refused` |
 | POST | `/v1/devices/{id}/start-next?level_bed=` | `{bed_clear, filament_loaded, level_bed?}` | `200` `PrintRequest`; `404` unknown device; `409 refused` |
 
@@ -116,8 +114,8 @@ One endpoint: `POST http://127.0.0.1:7878/mcp`. The minimal MCP "Streamable HTTP
 
 Tools (registered in `crates/physical-tools/src/tools/mod.rs`): `physical_briefing`, `list_devices`, `printer_status`,
 `printer_snapshot`, `queue_status`, `show_card`, `list_filament`, `list_presets`, `cad_build`, `slice_model`, `file_print_request`,
-`preview_data` (app-only), the print-control and filament tools (`queue_print`, `start_print`, `unschedule_print`,
-`cancel_print`, `withdraw_print_request`, `decline_print_request`, `reorder_queue`, `remove_from_queue`, `add_spool`, `load_spool`,
+`preview_data` (app-only), the print-control and filament tools (`start_print`, `unschedule_print`,
+`cancel_print`, `reorder_queue`, `remove_from_queue`, `add_spool`, `load_spool`,
 `remove_spool`), feedback (`file_feedback`, `list_feedback`), and the memory of the physical world (`record_observation`,
 `recall_observations`). Each call is checked against `[permissions]` before it
 runs. Tools take absolute paths inside the `roots` folders only.

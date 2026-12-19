@@ -188,66 +188,30 @@ async fn seeded(h: &Harness) -> String {
 }
 
 #[tokio::test]
-async fn print_request_review_flow() {
+async fn print_request_queue_flow() {
     let h = Harness::new();
     let a = seeded(&h).await;
     let b = seeded(&h).await;
     let c = seeded(&h).await;
 
     let q = h.get("/v1/queue").await.json();
-    assert_eq!(q["awaiting_review"].as_array().unwrap().len(), 3);
-    assert!(q["queue"].as_array().unwrap().is_empty());
+    assert_eq!(q["queue"].as_array().unwrap().len(), 3);
+    assert_eq!(q["queue"][0]["id"], a.as_str());
     assert_eq!(
         h.get(&format!("/v1/print-requests/{a}")).await.json()["state"],
-        "awaiting_review"
+        "queued"
     );
 
     let r = h
         .call(
             Method::POST,
-            &format!("/v1/print-requests/{a}/approve"),
+            &format!("/v1/print-requests/{c}/cancel"),
             None,
         )
         .await;
-    assert_eq!(r.status, StatusCode::OK);
-    assert_eq!(r.json()["state"], "approved");
-    // approving twice is a state conflict, not a crash
-    h.call(
-        Method::POST,
-        &format!("/v1/print-requests/{a}/approve"),
-        None,
-    )
-    .await
-    .assert_error(StatusCode::CONFLICT, "refused");
-    h.call(
-        Method::POST,
-        &format!("/v1/print-requests/{b}/approve"),
-        None,
-    )
-    .await;
-
-    // decline with and without a body
-    let r = h
-        .post(
-            &format!("/v1/print-requests/{c}/decline"),
-            json!({"reason": " too thin "}),
-        )
-        .await;
-    assert_eq!(r.json()["state"], "declined");
-    assert_eq!(r.json()["reason"], "too thin");
-    let d = seeded(&h).await;
-    let r = h
-        .call(
-            Method::POST,
-            &format!("/v1/print-requests/{d}/decline"),
-            None,
-        )
-        .await;
-    assert_eq!(r.json()["state"], "declined");
+    assert_eq!(r.json()["state"], "cancelled");
 
     // reorder
-    let q = h.get("/v1/queue").await.json();
-    assert_eq!(q["queue"][0]["id"], a.as_str());
     let r = h.post("/v1/queue/reorder", json!({"order": [b, a]})).await;
     assert_eq!(r.status, StatusCode::NO_CONTENT);
     assert_eq!(
@@ -273,7 +237,7 @@ async fn print_request_review_flow() {
     h.get("/v1/print-requests/preq_nope")
         .await
         .assert_error(StatusCode::NOT_FOUND, "not_found");
-    h.call(Method::POST, "/v1/print-requests/preq_nope/approve", None)
+    h.call(Method::POST, "/v1/print-requests/preq_nope/cancel", None)
         .await
         .assert_error(StatusCode::NOT_FOUND, "not_found");
 }
@@ -281,13 +245,7 @@ async fn print_request_review_flow() {
 #[tokio::test]
 async fn start_next_needs_both_confirmations() {
     let h = Harness::new();
-    let a = seeded(&h).await;
-    h.call(
-        Method::POST,
-        &format!("/v1/print-requests/{a}/approve"),
-        None,
-    )
-    .await;
+    seeded(&h).await;
     let uri = "/v1/devices/printer1/start-next";
 
     // no body, wrong shape, one or both false: refused before the print manager is reached
@@ -360,7 +318,7 @@ async fn no_other_route_starts_a_print() {
         format!("/v1/print-requests/{a}/start"),
         format!("/v1/print-requests/{a}/arm"),
         format!("/v1/print-requests/{a}/run"),
-        format!("/v1/print-requests/{a}/approve/start"),
+        format!("/v1/print-requests/{a}/approve"),
         "/v1/devices/printer1/start".to_string(),
         "/v1/devices/printer1/print".to_string(),
         "/v1/devices/printer1/arm".to_string(),
@@ -404,15 +362,13 @@ async fn no_other_route_starts_a_print() {
         0,
         "something started a print"
     );
-    // approving, declining and cancelling never start a print either
-    for action in ["approve", "decline", "cancel"] {
-        h.call(
-            Method::POST,
-            &format!("/v1/print-requests/{a}/{action}"),
-            None,
-        )
-        .await;
-    }
+    // cancelling never starts a print either
+    h.call(
+        Method::POST,
+        &format!("/v1/print-requests/{a}/cancel"),
+        None,
+    )
+    .await;
     assert_eq!(h.fakes.printing.start_calls(), 0);
 }
 

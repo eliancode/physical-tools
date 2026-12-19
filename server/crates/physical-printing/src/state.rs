@@ -15,12 +15,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct State {
     pub requests: BTreeMap<PrintRequestId, PrintRequest>,
-    /// Approved requests, first to print first. Exactly the requests whose state is `Approved`.
+    /// The queue, first to print first. Exactly the requests whose state is `Queued`.
     pub order: Vec<PrintRequestId>,
-    /// Requests that were approved at some time, so their file may be on the printer.
-    pub queued_once: HashSet<PrintRequestId>,
     pub spools: BTreeMap<SpoolId, Spool>,
-    /// Confirmed later starts, one per printer. Only ever for a request that is `Approved`.
+    /// Confirmed later starts, one per printer. Only ever for a request that is `Queued`.
     pub scheduled: BTreeMap<DeviceId, ScheduledStart>,
     /// The last printer state that was logged per device (changes only, never progress ticks).
     pub device_states: HashMap<DeviceId, PrinterState>,
@@ -29,14 +27,13 @@ pub(crate) struct State {
 }
 
 impl State {
-    /// `wanted`, or `wanted-2`, `wanted-3`, ...: the first name no other file of `device_id` has. A request that
-    /// ended before anyone approved it never reached the printer, so its name is free again.
+    /// `wanted`, or `wanted-2`, `wanted-3`, ...: the first name no other request for `device_id` ever had.
+    /// The file of one that ended may still be on the printer.
     pub fn free_file_name(&self, device_id: &DeviceId, wanted: &str) -> String {
         let taken: HashSet<String> = self
             .requests
             .values()
             .filter(|r| &r.device_id == device_id)
-            .filter(|r| !r.state.is_terminal() || self.queued_once.contains(&r.id))
             .map(PrintRequest::printer_file)
             .collect();
         let mut name = wanted.to_owned();
@@ -56,8 +53,7 @@ impl State {
         match &row.event {
             Event::PrintRequestFiled { request } => {
                 self.requests.insert(request.id.clone(), request.clone());
-                if request.state == PrintRequestState::Approved {
-                    self.queued_once.insert(request.id.clone());
+                if request.state == PrintRequestState::Queued {
                     self.order.push(request.id.clone());
                 }
             }
@@ -71,16 +67,15 @@ impl State {
                     let from = r.state;
                     r.state = *to;
                     r.updated = row.ts;
-                    // `reason` is why it ended badly or was declined, so only an ending sets it.
+                    // `reason` is why it ended badly, so only an ending sets it.
                     if to.is_terminal() && *to != PrintRequestState::Done {
                         r.reason = reason.clone();
                     }
-                    if *to == PrintRequestState::Approved {
-                        self.queued_once.insert(request_id.clone());
+                    if *to == PrintRequestState::Queued {
                         if !self.order.contains(request_id) {
                             self.order.push(request_id.clone());
                         }
-                    } else if from == PrintRequestState::Approved {
+                    } else if from == PrintRequestState::Queued {
                         self.order.retain(|i| i != request_id);
                         self.scheduled.retain(|_, s| &s.request_id != request_id);
                     }
@@ -147,7 +142,7 @@ impl State {
         }
     }
 
-    pub fn approved_on(&self, device_id: &DeviceId) -> Vec<&PrintRequest> {
+    pub fn queued_on(&self, device_id: &DeviceId) -> Vec<&PrintRequest> {
         self.order
             .iter()
             .filter_map(|i| self.requests.get(i))

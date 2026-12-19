@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Claude Code PreToolUse hook for queue_print, start_print, cancel_print and printer_snapshot: always ask the person,
+# Claude Code PreToolUse hook for start_print, cancel_print and printer_snapshot: always ask the person,
 # also in Full access.
 # Installed by install.sh to ~/.claude/hooks/physical-ask-print.sh and wired to the matcher
-# mcp__physical__(queue_print|start_print|cancel_print|printer_snapshot).
+# mcp__physical__(start_print|cancel_print|printer_snapshot).
 #
 # Why a hook and not a `permissions.ask` rule: T3 Code treats every MCP App tool call as needing approval as soon as
 # any `ask` or `deny` rule for an `mcp__` tool exists, because it cannot tell which tool the rule covers. That made the
@@ -13,7 +13,6 @@ input="$(cat)"
 tool="$(jq -r '.tool_name // ""' <<<"$input" 2>/dev/null || true)"
 not_before="$(jq -r '.tool_input.not_before // ""' <<<"$input" 2>/dev/null || true)"
 case "$tool" in
-  *queue_print) reason="Add this job to the queue? This reserves a place without starting the printer." ;;
   *start_print)
     reason="Print now? Approve only if the bed is clear and the correct filament is loaded."
     if [ -n "$not_before" ]; then

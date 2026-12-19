@@ -1,6 +1,6 @@
 //! Calling the agent back when its print moves in the queue or ends.
 //!
-//! `queue_print` and `start_print` take the id of the thread the agent runs in. The server remembers it with the
+//! `file_print_request` and `start_print` take the id of the thread the agent runs in. The server remembers it with the
 //! request and sends that thread a message when the queue is reordered around it and when the print ends (see
 //! `physical-server`'s `notify` module). The tool layer only needs this one door; what stores the thread and how
 //! the message travels is the server's business.

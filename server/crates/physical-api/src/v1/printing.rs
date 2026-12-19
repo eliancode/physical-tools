@@ -10,7 +10,7 @@ use crate::state::AppState;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use physical_types::api::v1::{AddSpool, DeclineRequest, QueueView, SpoolList, StartPrint};
+use physical_types::api::v1::{AddSpool, QueueView, SpoolList, StartPrint};
 use physical_types::event::Actor;
 use physical_types::filament::Spool;
 use physical_types::printing::PrintRequest;
@@ -26,29 +26,6 @@ pub async fn get(
 
 pub async fn queue(State(s): State<AppState>) -> ApiResult<Json<QueueView>> {
     Ok(Json(s.printing.queue().await?))
-}
-
-pub async fn approve(
-    State(s): State<AppState>,
-    Path(id): Path<String>,
-) -> ApiResult<Json<PrintRequest>> {
-    Ok(Json(s.printing.approve(&PrintRequestId::from(id)).await?))
-}
-
-pub async fn decline(
-    State(s): State<AppState>,
-    Path(id): Path<String>,
-    OptJson(body): OptJson<DeclineRequest>,
-) -> ApiResult<Json<PrintRequest>> {
-    let reason = body
-        .and_then(|b| b.reason)
-        .map(|r| r.trim().to_string())
-        .filter(|r| !r.is_empty());
-    Ok(Json(
-        s.printing
-            .decline(&PrintRequestId::from(id), reason)
-            .await?,
-    ))
 }
 
 pub async fn cancel(
@@ -79,7 +56,7 @@ pub async fn reorder(
 }
 
 /// The person arms the next queued print on this printer. Refused unless the body confirms both that the bed is
-/// clear and that the filament is loaded; the print manager checks the rest (a free printer, the reviewed G-code).
+/// clear and that the filament is loaded; the print manager checks the rest (a free printer, the filed G-code).
 pub async fn start_next(
     State(s): State<AppState>,
     Path(id): Path<String>,

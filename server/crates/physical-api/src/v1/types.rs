@@ -11,7 +11,7 @@ pub struct DeviceList {
     pub devices: Vec<DeviceView>,
 }
 
-/// New order of the approved requests, first to print first. Must list exactly the queued requests.
+/// New order of the queue, first to print first. Must list exactly the queued requests.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ReorderQueue {
     pub order: Vec<PrintRequestId>,

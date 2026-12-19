@@ -12,7 +12,7 @@ c. Writes `~/.config/physical-tools/server.toml` only if it does not exist. It t
    The code is never printed.
 d. Installs the unit to `~/.config/systemd/user/` and runs `daemon-reload`. `--enable` also enables and starts it.
 e. Installs `~/.claude/hooks/physical-ask-print.sh` and adds it to `~/.claude/settings.json` as a `PreToolUse` hook on
-   `mcp__physical__(queue_print|start_print|cancel_print|printer_snapshot)` that answers "ask". It also removes our two old `permissions.ask` rules.
+   `mcp__physical__(start_print|cancel_print|printer_snapshot)` that answers "ask". It also removes our two old `permissions.ask` rules.
    It backs the file up to `settings.json.bak-<date>` first and replaces it atomically.
 f. Prints the registration command (it does not run it). g. Checks `/health` if the service is running.
 
@@ -109,7 +109,7 @@ is not in the rule list T3 reads.
 
 ## Allow starting prints
 
-No permission mode grants `start_print` (which covers `queue_print` and `cancel_print`), or `camera` (`printer_snapshot`, the printer's camera). `install.sh` writes a config that allows them, because
+No permission mode grants `start_print` (which covers `cancel_print`), or `camera` (`printer_snapshot`, the printer's camera). `install.sh` writes a config that allows them, because
 the ask hook above gates every call; to turn them off, remove the line and restart:
 
     [permissions]

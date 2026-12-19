@@ -44,14 +44,13 @@ impl Drop for Watchers {
 }
 
 impl PrintManager {
-    /// Watch every registered printer (and any that is registered later), and expire stale requests on a timer.
+    /// Watch every registered printer (and any that is registered later).
     pub fn spawn_watchers(self: &Arc<Self>) -> Watchers {
         let me = self.clone();
         let supervisor = tokio::spawn(async move {
             let mut children: JoinSet<DeviceId> = JoinSet::new();
             let mut watched: HashSet<DeviceId> = HashSet::new();
             let mut rescan = tokio::time::interval(me.config.rescan_interval);
-            let mut expire = tokio::time::interval(me.config.expire_interval);
             loop {
                 tokio::select! {
                     _ = rescan.tick() => {
@@ -60,12 +59,6 @@ impl PrintManager {
                             if watched.insert(id) {
                                 children.spawn(me.clone().watch_device(device));
                             }
-                        }
-                    }
-                    _ = expire.tick() => {
-                        let max_age = me.config.review_max_age;
-                        if let Err(e) = me.expire_stale(Ts::now(), max_age).await {
-                            tracing::warn!("expiring stale print requests failed: {e}");
                         }
                     }
                     Some(done) = children.join_next(), if !children.is_empty() => {
@@ -288,7 +281,7 @@ impl PrintManager {
             .map(|f| f.rsplit('/').next().unwrap_or(f));
         let started_here = file.and_then(|file| {
             self.lock_state()
-                .approved_on(device_id)
+                .queued_on(device_id)
                 .into_iter()
                 .find(|r| r.printer_file() == file)
                 .map(|r| r.id.clone())

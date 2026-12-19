@@ -51,15 +51,6 @@ pub mod v1 {
         pub status: DeviceStatus,
     }
 
-    /// The person approves the plan: the request joins the queue.
-    #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
-    pub struct ApproveRequest {}
-
-    #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
-    pub struct DeclineRequest {
-        pub reason: Option<String>,
-    }
-
     /// The person starts the next queued print. `bed_clear` and `filament_loaded` must both be `true`: the server
     /// refuses otherwise. This is the only way a real print starts.
     #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -82,12 +73,11 @@ pub mod v1 {
 
     #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
     pub struct QueueView {
-        /// Approved requests, in print order.
+        /// Requests waiting to print, in print order.
         pub queue: Vec<PrintRequest>,
         /// Requests being sent to a printer or printing.
         #[serde(default)]
         pub active: Vec<PrintRequest>,
-        pub awaiting_review: Vec<PrintRequest>,
         /// Starts a person confirmed for later, at most one per printer.
         #[serde(default)]
         pub scheduled: Vec<ScheduledStart>,
@@ -106,9 +96,9 @@ pub mod v1 {
         pub available: bool,
         /// The request that is armed or running on it.
         pub current: Option<PrintRequest>,
-        /// The first approved request for this printer in the queue.
+        /// The first request for this printer in the queue.
         pub next: Option<PrintRequest>,
-        /// Approved requests waiting for this printer.
+        /// Requests waiting for this printer.
         pub queued: u32,
         pub loaded_spool: Option<Spool>,
         /// Something a person should look at, e.g. the printer has been offline for minutes during a print.

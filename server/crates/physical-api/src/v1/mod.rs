@@ -19,8 +19,6 @@ pub fn router() -> Router<AppState> {
         // printing (the person's calls)
         .route("/devices/{id}/start-next", post(printing::start_next))
         .route("/print-requests/{id}", get(printing::get))
-        .route("/print-requests/{id}/approve", post(printing::approve))
-        .route("/print-requests/{id}/decline", post(printing::decline))
         .route("/print-requests/{id}/cancel", post(printing::cancel))
         .route("/queue", get(printing::queue))
         .route("/queue/reorder", post(printing::reorder))

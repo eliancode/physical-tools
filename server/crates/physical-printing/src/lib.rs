@@ -7,15 +7,15 @@
 //! the same state. The one function that applies events is `State::apply`.
 //!
 //! Rules this crate enforces (and tests):
-//! - The only way a request leaves `AwaitingReview` is `approve`, `decline` or `cancel`. Every move goes through
-//!   `PrintRequestState::can_become`.
+//! - There is one queue. Filing a request puts it at the end; it stays until a person starts it or it is taken
+//!   out. Every move goes through `PrintRequestState::can_become`.
 //! - **Who may call what is decided in the tool layer, not here.** Since v1 (2026-12-07) the MCP tools hold the
-//!   whole `PrintService`: `start_print` approves and starts, `cancel_print` stops. Both need the `start_print`
+//!   whole `PrintService`: `start_print` starts, `cancel_print` stops. Both need the `start_print`
 //!   capability, which no permission mode grants, and are set to ask every time in the agent's harness, so a person
-//!   approves each call. [`AgentPrintPort`] is the narrower door (file, read, withdraw) for callers that need no more.
+//!   approves each call. [`AgentPrintPort`] is the narrower door (file, read, take out of the queue) for callers that need no more.
 //! - The server starts a print only with `bed_clear && filament_loaded` from a person (`start_next`,
 //!   `start_request`, or a `schedule_start` that fires later), on a printer that accepts a job and has none armed
-//!   or running, with the request's G-code hash still matching what was reviewed. One job at a time per printer.
+//!   or running, with the request's G-code hash still matching what was filed. One job at a time per printer.
 //!   If sending or starting fails the request ends `Failed`; it is never left `Armed`, not even across a restart.
 //! - A scheduled start is for one request and one clear bed: it is dropped if the printer starts anything else
 //!   first, or if it could not start within [`PrintConfig::schedule_window`] of its time.
@@ -27,8 +27,8 @@
 //!
 //! The G-code analysis is injected as a [`GcodeAnalyzer`] ([`StockAnalyzer`] calls `physical_gcode::analyze`).
 //!
-//! Beyond the trait: [`PrintManager::spawn_watchers`] (printer watchers and the expiry timer),
-//! [`PrintManager::observe_status`], [`PrintManager::expire_stale`], [`PrintManager::device_availability`],
+//! Beyond the trait: [`PrintManager::spawn_watchers`] (printer watchers and the queue),
+//! [`PrintManager::observe_status`], [`PrintManager::device_availability`],
 //! [`PrintManager::list_requests`], [`PrintManager::waiting_count`].
 
 mod agent;
@@ -44,9 +44,7 @@ mod testutil;
 
 pub use agent::AgentPrintPort;
 pub use analyzer::{GcodeAnalyzer, StockAnalyzer};
-pub use manager::{
-    DEFAULT_REVIEW_MAX_AGE, MAX_SCHEDULE_AHEAD, PrintConfig, PrintManager, validate_schedule_time,
-};
+pub use manager::{MAX_SCHEDULE_AHEAD, PrintConfig, PrintManager, validate_schedule_time};
 pub use watcher::Watchers;
 
 use async_trait::async_trait;
@@ -85,29 +83,27 @@ pub struct NewPrintRequest {
 
 #[async_trait]
 pub trait PrintService: Send + Sync {
-    /// Agent-callable (only through [`AgentPrintPort`]): file a request for review. The summary and checks come
+    /// Agent-callable (only through [`AgentPrintPort`]): file a request, which joins the end of the queue. The summary and checks come
     /// from the G-code itself.
     async fn file_request(&self, new: NewPrintRequest) -> Result<PrintRequest>;
     async fn get(&self, id: &PrintRequestId) -> Result<PrintRequest>;
     async fn queue(&self) -> Result<QueueView>;
 
     // ---- person-only; the API calls these, no agent tool does ----
-    async fn approve(&self, id: &PrintRequestId) -> Result<PrintRequest>;
-    async fn decline(&self, id: &PrintRequestId, reason: Option<String>) -> Result<PrintRequest>;
     async fn cancel(
         &self,
         id: &PrintRequestId,
         by: physical_types::event::Actor,
     ) -> Result<PrintRequest>;
     async fn reorder(&self, order: Vec<PrintRequestId>) -> Result<()>;
-    /// Take an approved request out of the queue, and its scheduled start with it. Refused in any other state, so
+    /// Take a waiting request out of the queue, and its scheduled start with it. Refused in any other state, so
     /// this never stops a print, also not one that started a moment ago.
     async fn remove_from_queue(
         &self,
         id: &PrintRequestId,
         by: physical_types::event::Actor,
     ) -> Result<PrintRequest>;
-    /// The person starts the next approved request on `device_id`.
+    /// The person starts the next queued request on `device_id`.
     async fn start_next(
         &self,
         device_id: &DeviceId,
@@ -115,7 +111,7 @@ pub trait PrintService: Send + Sync {
         filament_loaded: bool,
         level_bed: bool,
     ) -> Result<PrintRequest>;
-    /// The person starts this approved request, wherever it is in the queue.
+    /// The person starts this queued request, wherever it is in the queue.
     async fn start_request(
         &self,
         id: &PrintRequestId,
@@ -123,7 +119,7 @@ pub trait PrintService: Send + Sync {
         filament_loaded: bool,
         level_bed: bool,
     ) -> Result<PrintRequest>;
-    /// The person says the bed is clear but this approved request must not start before `at`. Replaces an earlier
+    /// The person says the bed is clear but this queued request must not start before `at`. Replaces an earlier
     /// scheduled start on the same printer.
     async fn schedule_start(
         &self,

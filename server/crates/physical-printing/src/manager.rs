@@ -18,9 +18,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-/// How long a request may wait for a person before `expire_stale` expires it (the server's timer uses this).
-pub const DEFAULT_REVIEW_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
-
 /// The furthest ahead a start can be scheduled.
 pub const MAX_SCHEDULE_AHEAD: Duration = Duration::from_secs(48 * 60 * 60);
 
@@ -41,10 +38,6 @@ pub struct PrintConfig {
     pub poll_interval: Duration,
     /// How often the supervisor looks for printers that appeared (or went away).
     pub rescan_interval: Duration,
-    /// Age after which an unanswered request expires.
-    pub review_max_age: Duration,
-    /// How often the supervisor expires stale requests.
-    pub expire_interval: Duration,
     /// Whether to stage queued files and honor scheduled starts, including ones restored from the log.
     pub queue_automation: bool,
     /// How often due scheduled starts are tried and queued files are put on the printers.
@@ -64,8 +57,6 @@ impl Default for PrintConfig {
             done_progress: 0.98,
             poll_interval: Duration::from_secs(10),
             rescan_interval: Duration::from_secs(15),
-            review_max_age: DEFAULT_REVIEW_MAX_AGE,
-            expire_interval: Duration::from_secs(60),
             queue_automation: true,
             queue_interval: Duration::from_secs(5),
             schedule_window: Duration::from_secs(15 * 60),
@@ -145,7 +136,7 @@ fn confirmed(bed_clear: bool, filament_loaded: bool) -> Result<()> {
     )
 }
 
-/// Also used by `start_print` to reject invalid times before approving a request.
+/// Also used by `start_print` to reject invalid times before anything else happens.
 pub fn validate_schedule_time(at: Ts, now: Ts) -> Result<()> {
     if at <= now {
         return refused("the scheduled time is in the past");
@@ -369,7 +360,7 @@ impl PrintManager {
         }
         if data.len() as u64 != blob.size {
             return refused(format!(
-                "the stored file {} is {} bytes, not the {} the plan was reviewed with",
+                "the stored file {} is {} bytes, not the {} it was filed with",
                 blob.sha256,
                 data.len(),
                 blob.size
@@ -387,17 +378,12 @@ impl PrintManager {
         all
     }
 
-    /// Requests a person still has to answer, plus the approved ones waiting to print (for `/health`).
+    /// Requests waiting to print.
     pub fn waiting_count(&self) -> u32 {
         let st = self.lock_state();
         st.requests
             .values()
-            .filter(|r| {
-                matches!(
-                    r.state,
-                    PrintRequestState::AwaitingReview | PrintRequestState::Approved
-                )
-            })
+            .filter(|r| r.state == PrintRequestState::Queued)
             .count() as u32
     }
 
@@ -419,13 +405,13 @@ impl PrintManager {
         let attention = self.offline_note(device_id, now);
         let st = self.lock_state();
         let current = st.active_on(device_id).cloned();
-        let approved = st.approved_on(device_id);
+        let queued = st.queued_on(device_id);
         Ok(DeviceAvailability {
             device_id: device_id.clone(),
             state: status.state,
             available: status.accepts_job() && current.is_none(),
-            next: approved.first().map(|r| (*r).clone()),
-            queued: approved.len() as u32,
+            next: queued.first().map(|r| (*r).clone()),
+            queued: queued.len() as u32,
             current,
             loaded_spool: st.spool_in(device_id).cloned(),
             attention,
@@ -446,36 +432,6 @@ impl PrintManager {
         })
     }
 
-    // ---- expiry -----------------------------------------------------------------------------------------------
-
-    /// Expire requests that have waited for review longer than `max_age`. Returns the ones that expired.
-    pub async fn expire_stale(&self, now: Ts, max_age: Duration) -> Result<Vec<PrintRequestId>> {
-        let _g = self.cmd.lock().await;
-        let stale: Vec<PrintRequestId> = self
-            .lock_state()
-            .requests
-            .values()
-            .filter(|r| {
-                r.state == PrintRequestState::AwaitingReview
-                    && now.0.saturating_sub(r.updated.0) as i128 >= max_age.as_millis() as i128
-            })
-            .map(|r| r.id.clone())
-            .collect();
-        for id in &stale {
-            self.move_to(
-                id,
-                PrintRequestState::Expired,
-                Some(format!(
-                    "nobody answered within {} h",
-                    max_age.as_secs() / 3600
-                )),
-                Actor::System,
-            )
-            .await?;
-        }
-        Ok(stale)
-    }
-
     // ---- starting ---------------------------------------------------------------------------------------------
 
     /// The request a start would take on this printer (`want`, or else the first in the queue), after the
@@ -489,11 +445,11 @@ impl PrintManager {
             ));
         }
         let next = match want {
-            None => match st.approved_on(device_id).first() {
+            None => match st.queued_on(device_id).first() {
                 Some(r) => (*r).clone(),
                 None => {
                     return Err(PrintError::NotFound(format!(
-                        "no approved print request waiting for device {device_id}"
+                        "no print request waiting for device {device_id}"
                     )));
                 }
             },
@@ -502,9 +458,9 @@ impl PrintManager {
                     .requests
                     .get(id)
                     .ok_or_else(|| PrintError::NotFound(format!("print request {id}")))?;
-                if r.state != PrintRequestState::Approved {
+                if r.state != PrintRequestState::Queued {
                     return refused(format!(
-                        "print request {id} is {:?}, not approved and waiting in the queue",
+                        "print request {id} is {:?}, not waiting in the queue",
                         r.state
                     ));
                 }
@@ -530,7 +486,7 @@ impl PrintManager {
         ))
     }
 
-    /// Send one approved request to its printer and start it.
+    /// Send one queued request to its printer and start it.
     async fn start(
         &self,
         device_id: &DeviceId,
@@ -549,7 +505,7 @@ impl PrintManager {
         self.check_ready(device.as_ref()).await?;
 
         let candidate = self.pick(device_id, want)?;
-        // What prints is exactly what was reviewed: read the file again and compare its hash.
+        // What prints is exactly what was filed: read the file again and compare its hash.
         let data = self.fetch_verified(&candidate.gcode).await?;
 
         let request = {
@@ -730,7 +686,7 @@ impl PrintManager {
                 let staged = self.lock_staged();
                 let after = self.stage_after.lock().unwrap_or_else(|e| e.into_inner());
                 let now = std::time::Instant::now();
-                st.approved_on(&device_id)
+                st.queued_on(&device_id)
                     .into_iter()
                     .filter(|r| !staged.contains(&r.id))
                     .filter(|r| after.get(&r.id).is_none_or(|t| *t <= now))
@@ -954,7 +910,7 @@ impl PrintService for PrintManager {
             updated: now,
             reason: None,
         };
-        debug_assert!(request.state.can_become(PrintRequestState::AwaitingReview));
+        debug_assert!(request.state.can_become(PrintRequestState::Queued));
         // Filing is the agent's door (`file_request` is agent-callable only), so the log records an agent.
         let by = Actor::Agent;
         let id = request.id.clone();
@@ -964,7 +920,7 @@ impl PrintService for PrintManager {
                 Event::PrintRequestFiled { request },
                 Event::PrintRequestMoved {
                     request_id: id.clone(),
-                    to: PrintRequestState::AwaitingReview,
+                    to: PrintRequestState::Queued,
                     reason: None,
                     by,
                 },
@@ -989,13 +945,6 @@ impl PrintService for PrintManager {
             .iter()
             .filter_map(|i| st.requests.get(i).cloned())
             .collect();
-        let mut awaiting_review: Vec<PrintRequest> = st
-            .requests
-            .values()
-            .filter(|r| r.state == PrintRequestState::AwaitingReview)
-            .cloned()
-            .collect();
-        awaiting_review.sort_by(|a, b| (a.created, &a.id).cmp(&(b.created, &b.id)));
         let staged = self.lock_staged();
         let on_printer = st
             .order
@@ -1017,34 +966,18 @@ impl PrintService for PrintManager {
         Ok(QueueView {
             queue,
             active,
-            awaiting_review,
             scheduled: st.scheduled.values().cloned().collect(),
             on_printer,
         })
     }
 
-    async fn approve(&self, id: &PrintRequestId) -> Result<PrintRequest> {
-        let _g = self.cmd.lock().await;
-        self.move_to(id, PrintRequestState::Approved, None, Actor::Person)
-            .await?;
-        self.get(id).await
-    }
-
-    async fn decline(&self, id: &PrintRequestId, reason: Option<String>) -> Result<PrintRequest> {
-        let _g = self.cmd.lock().await;
-        self.move_to(id, PrintRequestState::Declined, reason, Actor::Person)
-            .await?;
-        self.get(id).await
-    }
-
     async fn cancel(&self, id: &PrintRequestId, by: Actor) -> Result<PrintRequest> {
         let _g = self.cmd.lock().await;
         let r = self.request_for_move(id, PrintRequestState::Cancelled)?;
-        if by == Actor::Agent && r.state != PrintRequestState::AwaitingReview {
-            // An agent may withdraw a request nobody has answered yet. Nothing approved, armed or running is its
-            // to cancel.
+        if by == Actor::Agent && r.state != PrintRequestState::Queued {
+            // Nothing armed or running is an agent's to cancel.
             return refused(format!(
-                "an agent can only withdraw a request that is awaiting review; {id} is {:?}",
+                "an agent can only cancel a request that waits in the queue; {id} is {:?}",
                 r.state
             ));
         }
@@ -1084,7 +1017,7 @@ impl PrintService for PrintManager {
             got.sort();
             if want != got {
                 return refused(
-                    "the new order must list every approved request exactly once, and nothing else",
+                    "the new order must list every queued request exactly once, and nothing else",
                 );
             }
             st.order.clone()
@@ -1102,7 +1035,7 @@ impl PrintService for PrintManager {
     async fn remove_from_queue(&self, id: &PrintRequestId, by: Actor) -> Result<PrintRequest> {
         let _g = self.cmd.lock().await;
         let r = self.get(id).await?;
-        if r.state != PrintRequestState::Approved {
+        if r.state != PrintRequestState::Queued {
             return refused(format!(
                 "print request {id} is {:?}, not waiting in the queue",
                 r.state
@@ -1181,9 +1114,9 @@ impl PrintService for PrintManager {
                 "a print is on the printer, so the bed is not clear; say it again when that print is off",
             );
         }
-        if request.state != PrintRequestState::Approved {
+        if request.state != PrintRequestState::Queued {
             return refused(format!(
-                "print request {id} is {:?}, not approved and waiting in the queue",
+                "print request {id} is {:?}, not waiting in the queue",
                 request.state
             ));
         }

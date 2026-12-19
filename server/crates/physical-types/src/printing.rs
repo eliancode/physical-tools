@@ -1,8 +1,7 @@
-//! Print requests: an agent asks, a person reviews and approves, the person arms (bed clear), the printer runs.
+//! Print requests: an agent files one into the shared queue, a person starts it (bed clear), the printer runs.
 //!
-//! A person arms every real print, twice, in the two places only they can judge (`notes/print-autonomy.md`):
-//! the plan (approve) and the printer (start, once the bed is clear). Agents can file a request; nothing an
-//! agent can call moves a request past `AwaitingReview`.
+//! There is one queue and one decision. Being queued permits nothing: a print starts only when a person says the
+//! bed is clear and the filament is loaded.
 
 use crate::ids::*;
 use schemars::JsonSchema;
@@ -14,19 +13,20 @@ use std::collections::BTreeMap;
 pub enum PrintRequestState {
     /// The agent is still assembling it.
     Drafted,
-    /// Filed; waiting for the person.
-    AwaitingReview,
-    /// The person approved the plan. It sits in the shared print queue.
-    Approved,
+    /// In the shared print queue, waiting for a person to start it. Logs from before 2026-12-19 have two states
+    /// here: filed requests waited outside the queue for an approval.
+    #[serde(alias = "awaiting_review", alias = "approved")]
+    Queued,
     /// The person said the bed is clear and the filament is loaded; the job is being sent.
     Armed,
     Running,
     Done,
     Failed,
+    /// Only in logs from before 2026-12-19: a person said no. Now a print is taken out of the queue (`Cancelled`).
     Declined,
     /// Withdrawn by the agent or the person before it ran, or stopped while running.
     Cancelled,
-    /// Nobody answered in time.
+    /// Only in logs from before 2026-12-19: nobody answered in time. The queue keeps a print until it is taken out.
     Expired,
 }
 
@@ -41,14 +41,10 @@ impl PrintRequestState {
         use PrintRequestState::*;
         matches!(
             (self, next),
-            (Drafted, AwaitingReview)
+            (Drafted, Queued)
                 | (Drafted, Cancelled)
-                | (AwaitingReview, Approved)
-                | (AwaitingReview, Declined)
-                | (AwaitingReview, Expired)
-                | (AwaitingReview, Cancelled)
-                | (Approved, Armed)
-                | (Approved, Cancelled)
+                | (Queued, Armed)
+                | (Queued, Cancelled)
                 | (Armed, Running)
                 | (Armed, Failed) // the send failed
                 | (Armed, Cancelled)
@@ -92,7 +88,7 @@ pub struct PrintRequest {
     pub note: String,
     /// The designed model, for the 3D preview.
     pub model: Option<BlobRef>,
-    /// The sliced file that will be sent. What prints is exactly what was reviewed: the queue checks its hash.
+    /// The sliced file that will be sent. What prints is exactly what was filed: the queue checks its hash.
     pub gcode: BlobRef,
     pub summary: PrintSummary,
     /// The spool the person is expected to have loaded.
@@ -100,7 +96,7 @@ pub struct PrintRequest {
     pub state: PrintRequestState,
     pub created: Ts,
     pub updated: Ts,
-    /// Why it ended badly or was declined.
+    /// Why it ended badly or was cancelled.
     pub reason: Option<String>,
 }
 
@@ -184,14 +180,19 @@ mod tests {
     use super::check_file_name;
     #[test]
     fn nothing_skips_a_person() {
-        // An agent-filed request can only reach `Approved` from `AwaitingReview`, and only `Approved` can be armed.
-        assert!(!Drafted.can_become(Approved));
+        // Filing only queues. A queued request runs only after a person armed it.
         assert!(!Drafted.can_become(Armed));
-        assert!(!AwaitingReview.can_become(Armed));
-        assert!(!AwaitingReview.can_become(Running));
-        assert!(
-            Approved.can_become(Armed) && Armed.can_become(Running) && Running.can_become(Done)
-        );
+        assert!(!Drafted.can_become(Running));
+        assert!(!Queued.can_become(Running));
+        assert!(Queued.can_become(Armed) && Armed.can_become(Running) && Running.can_become(Done));
+    }
+    #[test]
+    fn states_of_old_logs_read_as_queued() {
+        for old in ["awaiting_review", "approved", "queued"] {
+            let state: super::PrintRequestState = serde_json::from_value(old.into()).unwrap();
+            assert_eq!(state, Queued, "{old}");
+        }
+        assert_eq!(serde_json::to_value(Queued).unwrap(), "queued");
     }
     #[test]
     fn file_names_are_short_plain_and_say_what_the_part_is() {
@@ -222,16 +223,7 @@ mod tests {
         for t in [Done, Failed, Declined, Cancelled, Expired] {
             assert!(t.is_terminal());
             for n in [
-                Drafted,
-                AwaitingReview,
-                Approved,
-                Armed,
-                Running,
-                Done,
-                Failed,
-                Declined,
-                Cancelled,
-                Expired,
+                Drafted, Queued, Armed, Running, Done, Failed, Declined, Cancelled, Expired,
             ] {
                 assert!(!t.can_become(n), "{t:?} -> {n:?}");
             }

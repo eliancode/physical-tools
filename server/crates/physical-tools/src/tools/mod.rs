@@ -1,8 +1,8 @@
 //! The concrete tools the agent gets, and the standard registry that holds them.
 //!
 //! Reading and designing are open to the agent in the modes that grant them. Acting on a print is not: filing a
-//! request (`file_print_request`) needs `RequestPrint`; approving, reordering, withdrawing or declining requests
-//! share that capability. Queueing, starting or cancelling a real print needs `StartPrint`, which no mode grants. The server
+//! request into the queue (`file_print_request`) needs `RequestPrint`; reordering and removing queued ones share that
+//! capability. Starting or cancelling a real print needs `StartPrint`, which no mode grants. The server
 //! config has to list it in `extra`, and T3 Code asks the person to approve each such call.
 
 mod briefing;
@@ -90,12 +90,9 @@ pub fn standard_registry(deps: ToolDeps) -> ToolRegistry {
         Arc::new(cad::CadBuild::new(&deps)),
         Arc::new(slice::SliceModel::new(&deps)),
         Arc::new(print::FilePrintRequest::new(&deps)),
-        Arc::new(manage::QueuePrint::new(&deps)),
         Arc::new(manage::StartPrint::new(&deps)),
         Arc::new(manage::UnschedulePrint::new(&deps)),
         Arc::new(manage::CancelPrint::new(&deps)),
-        Arc::new(manage::WithdrawPrintRequest::new(&deps)),
-        Arc::new(manage::DeclinePrintRequest::new(&deps)),
         Arc::new(manage::ReorderQueue::new(&deps)),
         Arc::new(manage::RemoveFromQueue::new(&deps)),
         Arc::new(filament::AddSpoolTool::new(&deps)),
@@ -168,13 +165,12 @@ mod tests {
     use physical_types::permissions::{Capability, PermissionMode};
 
     /// Every standard tool and the capability it must need, in name order. A new tool must be added here on purpose.
-    const EXPECTED: [(&str, Capability); 36] = [
+    const EXPECTED: [(&str, Capability); 33] = [
         ("add_spool", Capability::ManageFilament),
         ("cad_build", Capability::RunCad),
         ("cancel_print", Capability::StartPrint),
         ("cancel_simulation", Capability::Simulate),
         ("clean_simulator_cache", Capability::Simulate),
-        ("decline_print_request", Capability::RequestPrint),
         ("file_feedback", Capability::Feedback),
         ("file_print_request", Capability::RequestPrint),
         ("install_simulator", Capability::Simulate),
@@ -188,7 +184,6 @@ mod tests {
         ("preview_data", Capability::ReadWorkspace),
         ("printer_snapshot", Capability::Camera),
         ("printer_status", Capability::ReadDevices),
-        ("queue_print", Capability::StartPrint),
         ("queue_status", Capability::ReadDevices),
         ("recall_observations", Capability::Memory),
         ("record_observation", Capability::Memory),
@@ -204,7 +199,6 @@ mod tests {
         ("start_print", Capability::StartPrint),
         ("uninstall_simulator", Capability::Simulate),
         ("unschedule_print", Capability::RequestPrint),
-        ("withdraw_print_request", Capability::RequestPrint),
     ];
 
     #[test]
@@ -230,17 +224,15 @@ mod tests {
         };
         assert_eq!(
             names(Capability::StartPrint),
-            ["cancel_print", "queue_print", "start_print"]
+            ["cancel_print", "start_print"]
         );
         assert_eq!(
             names(Capability::RequestPrint),
             [
-                "decline_print_request",
                 "file_print_request",
                 "remove_from_queue",
                 "reorder_queue",
-                "unschedule_print",
-                "withdraw_print_request"
+                "unschedule_print"
             ]
         );
     }
@@ -305,7 +297,7 @@ mod tests {
         );
     }
 
-    /// Reading, designing, slicing, filing and filament work never approves, cancels, reorders or starts anything
+    /// Reading, designing, slicing, filing and filament work never cancels, reorders or starts anything
     /// at the print service.
     #[tokio::test]
     async fn agent_tools_that_do_not_decide_never_touch_a_print() {
@@ -330,12 +322,10 @@ mod tests {
         let calls = f.printing.called();
         for call in &calls {
             assert!(
-                !(call.starts_with("approve")
-                    || call.starts_with("start_")
+                !(call.starts_with("start_")
                     || call.starts_with("schedule")
                     || call.starts_with("cancel")
-                    || call.starts_with("reorder")
-                    || call.starts_with("decline")),
+                    || call.starts_with("reorder")),
                 "a read or design tool made the person's call `{call}`"
             );
         }

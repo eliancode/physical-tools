@@ -170,7 +170,7 @@ impl DeviceLookup for FakeDevices {
 // ---- print service -----------------------------------------------------------------------------------------
 
 /// An in-memory print service. Requests, the queue order and spools live in memory; every call that a person
-/// makes (approve, decline, cancel, reorder, start, filament changes) is recorded by name in `calls`, so a test can
+/// makes (cancel, reorder, start, filament changes) is recorded by name in `calls`, so a test can
 /// see exactly what a tool did.
 #[derive(Default)]
 pub struct FakePrintService {
@@ -178,9 +178,9 @@ pub struct FakePrintService {
     pub requests: Mutex<Vec<PrintRequest>>,
     pub spools: Mutex<Vec<Spool>>,
     pub filed: Mutex<Vec<NewPrintRequest>>,
-    /// Queue order of approved requests (ids not listed follow in approval order).
+    /// Queue order (ids not listed follow in filing order).
     pub order: Mutex<Vec<PrintRequestId>>,
-    /// Names of the person-side calls made, in order: `approve`, `decline`, `cancel:<actor>`, `reorder`,
+    /// Names of the person-side calls made, in order: `cancel:<actor>`, `reorder`,
     /// `start_next:<device>`, `add_spool`, `load_spool`, `remove_spool`.
     pub calls: Mutex<Vec<String>>,
     pub refuse_with: Mutex<Option<String>>,
@@ -251,7 +251,7 @@ impl PrintService for FakePrintService {
                 size_mm: Some([80.0, 80.0, 24.0]),
             },
             spool_id: new.spool_id,
-            state: PrintRequestState::AwaitingReview,
+            state: PrintRequestState::Queued,
             created: Ts::now(),
             updated: Ts::now(),
             reason: None,
@@ -273,7 +273,7 @@ impl PrintService for FakePrintService {
         let order = self.order.lock().unwrap().clone();
         let mut queue: Vec<PrintRequest> = all
             .iter()
-            .filter(|r| r.state == PrintRequestState::Approved)
+            .filter(|r| r.state == PrintRequestState::Queued)
             .cloned()
             .collect();
         queue.sort_by_key(|r| {
@@ -291,34 +291,6 @@ impl PrintService for FakePrintService {
                 .collect(),
             scheduled: self.scheduled.lock().unwrap().clone(),
             on_printer: vec![],
-            awaiting_review: all
-                .into_iter()
-                .filter(|r| r.state == PrintRequestState::AwaitingReview)
-                .collect(),
-        })
-    }
-    async fn approve(&self, id: &PrintRequestId) -> physical_printing::Result<PrintRequest> {
-        self.record("approve");
-        if let Some(why) = self.refuse_with.lock().unwrap().clone() {
-            return Err(PrintError::Refused(why));
-        }
-        let r = self.with_request(id, |r| {
-            r.state = PrintRequestState::Approved;
-            r.clone()
-        })?;
-        self.order.lock().unwrap().push(id.clone());
-        Ok(r)
-    }
-    async fn decline(
-        &self,
-        id: &PrintRequestId,
-        reason: Option<String>,
-    ) -> physical_printing::Result<PrintRequest> {
-        self.record("decline");
-        self.with_request(id, |r| {
-            r.state = PrintRequestState::Declined;
-            r.reason = reason;
-            r.clone()
         })
     }
     async fn cancel(
@@ -345,7 +317,7 @@ impl PrintService for FakePrintService {
     ) -> physical_printing::Result<PrintRequest> {
         self.record(format!("remove:{by:?}"));
         self.with_request(id, |r| {
-            if r.state != PrintRequestState::Approved {
+            if r.state != PrintRequestState::Queued {
                 return Err(PrintError::Refused("not waiting in the queue".into()));
             }
             r.state = PrintRequestState::Cancelled;
@@ -372,7 +344,7 @@ impl PrintService for FakePrintService {
         let next = queue
             .into_iter()
             .find(|r| &r.device_id == device_id)
-            .ok_or_else(|| PrintError::Refused(format!("nothing approved for {device_id}")))?;
+            .ok_or_else(|| PrintError::Refused(format!("nothing queued for {device_id}")))?;
         self.with_request(&next.id, |r| {
             r.state = PrintRequestState::Running;
             r.clone()
@@ -644,7 +616,7 @@ impl Fixture {
     }
 
     /// A request in `state` on printer `device`, put straight into the fake (not filed through the tool, so the
-    /// `filed` record stays empty). Approved requests join the queue in the order they are put in.
+    /// `filed` record stays empty). Queued requests join the queue in the order they are put in.
     pub fn put_request(&self, device: &str, state: PrintRequestState) -> PrintRequestId {
         let req = PrintRequest {
             id: PrintRequestId::new(),
@@ -677,17 +649,17 @@ impl Fixture {
             reason: None,
         };
         let id = req.id.clone();
-        if state == PrintRequestState::Approved {
+        if state == PrintRequestState::Queued {
             self.printing.order.lock().unwrap().push(id.clone());
         }
         self.printing.requests.lock().unwrap().push(req);
         id
     }
 
-    /// One request awaiting review on `dev_one` and one spool, put straight into the fake. For tests of tools that
+    /// One queued request on `dev_one` and one spool, put straight into the fake. For tests of tools that
     /// act on something already there.
     pub fn seed(&self) -> (PrintRequestId, SpoolId) {
-        let req = self.put_request("dev_one", PrintRequestState::AwaitingReview);
+        let req = self.put_request("dev_one", PrintRequestState::Queued);
         let spool = SpoolId::from("spool_seed");
         self.printing.spools.lock().unwrap().push(Spool {
             id: spool.clone(),
@@ -750,19 +722,18 @@ pub fn sample_input(f: &Fixture, tool: &str) -> serde_json::Value {
         }),
         "file_print_request" => json!({
             "device_id": "dev_one", "title": "Part", "file_name": "bracket", "note": "A test part",
-            "gcode_path": at("part.gcode"), "material": "PLA", "preset_family": "elegoo-cc2"
+            "gcode_path": at("part.gcode"), "material": "PLA", "preset_family": "elegoo-cc2",
+            "notify_thread_id": "thread-1"
         }),
         "cad_build" => json!({"source": at("part.py")}),
         "start_print" => {
             json!({"request_id": first_request(), "bed_clear": true, "filament_loaded": true})
         }
-        "cancel_print" | "withdraw_print_request" => json!({"request_id": first_request()}),
-        "queue_print" => json!({"request_id": first_request(), "notify_thread_id": "thread-1"}),
+        "cancel_print" => json!({"request_id": first_request()}),
         "unschedule_print" => json!({"device_id": "dev_one"}),
-        "decline_print_request" => json!({"request_id": first_request(), "reason": "not now"}),
         "reorder_queue" => json!({"order": [first_request()]}),
         "remove_from_queue" => {
-            json!({"request_id": f.put_request("dev_one", PrintRequestState::Approved)})
+            json!({"request_id": f.put_request("dev_one", PrintRequestState::Queued)})
         }
         "add_spool" => json!({"material": "PETG", "color": "black", "initial_g": 1000}),
         "load_spool" | "remove_spool" => json!({"spool_id": first_spool()}),
